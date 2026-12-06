@@ -45,6 +45,10 @@ object ScreenTextCollector {
                     } catch (_: Throwable) {}
                 }
             }
+            android.util.Log.i("ScreenTextCollector", "windows=" + (windows?.joinToString { w ->
+                "t${w.type}/l${w.layer}/" + (try { w.root?.packageName } catch (_: Throwable) { "?" })
+            } ?: "null") + " blocks=" + perWindow.joinToString { it.second.size.toString() } +
+                " nodes=" + counter[0])
             // Windows top to bottom (e.g. a split screen); document order inside each window.
             for ((_, blocks) in perWindow.sortedBy { it.first }) out.addAll(blocks)
         } catch (_: Throwable) {

@@ -159,6 +159,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
             handler.postDelayed({ startSelection(waitedMs + SHADE_POLL_MS) }, SHADE_POLL_MS)
             return
         }
+        primeTree()
         ov.showSelection()
     }
 
@@ -192,12 +193,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         handler.postDelayed({
             try {
                 executor.execute {
-                    val text = try {
-                        ScreenTextLayout.join(select(ScreenTextCollector.collect(this)))
-                    } catch (e: Exception) {
-                        Log.w(TAG, "collect failed", e)
-                        ""
-                    }
+                    val text = collectWithRetry(select)
                     handler.post {
                         busy.set(false)
                         if (speaker != null) speakText(text)
@@ -207,6 +203,38 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
                 busy.set(false)
             }
         }, HIDE_DELAY_MS)
+    }
+
+    /**
+     * Chromium browsers (Brave, Chrome) build their web page tree for accessibility only after it
+     * is first requested and drop it again after a while, so the first answer can be nearly
+     * empty. Ask again a few times when the result looks like that.
+     */
+    private fun collectWithRetry(select: (List<TextBlock>) -> List<TextBlock>): String {
+        var text = ""
+        for (attempt in 0 until COLLECT_ATTEMPTS) {
+            if (attempt > 0) {
+                try { Thread.sleep(COLLECT_RETRY_MS) } catch (_: InterruptedException) { return text }
+            }
+            val blocks = try {
+                ScreenTextCollector.collect(this)
+            } catch (e: Exception) {
+                Log.w(TAG, "collect failed", e)
+                emptyList()
+            }
+            text = try { ScreenTextLayout.join(select(blocks)) } catch (_: Exception) { "" }
+            if (text.isNotBlank() && blocks.size >= SPARSE_BLOCKS) break
+        }
+        return text
+    }
+
+    /** Wakes up the browser's accessibility tree while the user is still choosing what to read. */
+    private fun primeTree() {
+        try {
+            executor.execute {
+                try { ScreenTextCollector.collect(this) } catch (_: Exception) { }
+            }
+        } catch (_: Exception) { }
     }
 
     private fun speakText(text: String) {
@@ -228,6 +256,10 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         /** Lets the notification shade finish collapsing before the selection layer appears. */
         private const val SHADE_DELAY_MS = 350L
         private const val SHADE_POLL_MS = 100L
+        private const val COLLECT_ATTEMPTS = 3
+        private const val COLLECT_RETRY_MS = 400L
+        /** Fewer blocks than this on screen usually means a browser tree that isn't built yet. */
+        private const val SPARSE_BLOCKS = 4
         /** Never wait longer than this for the shade; show the selection anyway. */
         private const val SHADE_MAX_WAIT_MS = 2_000L
         private const val START_REQUEST_TTL_MS = 10_000L
