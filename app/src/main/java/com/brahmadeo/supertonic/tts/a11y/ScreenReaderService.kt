@@ -1,8 +1,9 @@
 package com.brahmadeo.supertonic.tts.a11y
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityButtonController
+import android.content.Intent
 import android.content.res.Configuration
+import android.os.SystemClock
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,7 +14,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import com.brahmadeo.supertonic.tts.R
 
-/** Select-to-speak style reader: floating bubble, pick text on screen, read with the app's TTS. */
+/**
+ * Select-to-speak style reader, started from the "Read screen" Quick Settings tile: pick text on
+ * screen, read it with the app's TTS. A pause/stop bubble is shown only while a read runs.
+ */
 class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -21,30 +25,73 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     private val busy = AtomicBoolean(false)
     private var speaker: ScreenSpeaker? = null
     private var overlay: ReaderOverlay? = null
-    private var buttonCallback: AccessibilityButtonController.AccessibilityButtonCallback? = null
+
+    /** One of our reads is running (playing or paused). */
+    val isReading: Boolean get() = speaker?.isActive == true
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         if (overlay != null) return
         val sp = ScreenSpeaker(this)
         val ov = ReaderOverlay(this, this)
-        sp.onStateChanged = { playing, active -> ov.setPlaybackState(playing, active) }
+        sp.onStateChanged = { playing, active ->
+            ov.setPlaybackState(playing, active)
+            ReadScreenTileService.refresh(this)
+        }
         speaker = sp
         overlay = ov
-        ov.showBubble()
+        instance = this
+        ReadScreenTileService.refresh(this)
+        publishShortcut()
+        // The tile turned us on just now: go straight to the selection.
+        val requested = startRequestedAt
+        startRequestedAt = 0L
+        if (requested != 0L && SystemClock.elapsedRealtime() - requested < START_REQUEST_TTL_MS) {
+            handler.postDelayed({ startSelection() }, SHADE_DELAY_MS)
+        }
+    }
 
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                val cb = object : AccessibilityButtonController.AccessibilityButtonCallback() {
-                    override fun onClicked(controller: AccessibilityButtonController) {
-                        onBubbleTap()
-                    }
-                }
-                accessibilityButtonController.registerAccessibilityButtonCallback(cb)
-                buttonCallback = cb
-            } catch (e: Exception) {
-                Log.w(TAG, "accessibility button registration failed", e)
+    /** "Read screen" in the app icon's long-press menu, also usable by launchers and KeyMapper. */
+    private fun publishShortcut() {
+        if (Build.VERSION.SDK_INT < 25) return
+        try {
+            val sm = getSystemService(android.content.pm.ShortcutManager::class.java) ?: return
+            val shortcut = android.content.pm.ShortcutInfo.Builder(this, "read_screen")
+                .setShortLabel(getString(R.string.screen_reader_tile_label))
+                .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_shortcut_read_screen))
+                .setIntent(Intent(this, ReadScreenActivity::class.java).setAction(Intent.ACTION_VIEW))
+                .build()
+            // pushDynamicShortcut is not rate-limited for background callers like us.
+            if (Build.VERSION.SDK_INT >= 30) sm.pushDynamicShortcut(shortcut)
+            else sm.addDynamicShortcuts(listOf(shortcut))
+        } catch (e: Exception) {
+            Log.w(TAG, "publish shortcut failed", e)
+        }
+    }
+
+    /** Quick Settings tile tap: stop a running read, cancel a selection, or start a new one. */
+    fun onTileClick() {
+        val ov = overlay ?: return
+        when {
+            ov.isSelecting -> ov.hideSelection()
+            isReading -> speaker?.stop()
+            else -> {
+                dismissShade()
+                handler.postDelayed({ startSelection() }, SHADE_DELAY_MS)
             }
+        }
+    }
+
+    private fun dismissShade() {
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            } else {
+                @Suppress("DEPRECATION")
+                sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "dismiss shade failed", e)
         }
     }
 
@@ -72,17 +119,13 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     private fun teardown() {
         handler.removeCallbacksAndMessages(null)
         executor.shutdownNow()
-        if (Build.VERSION.SDK_INT >= 26) {
-            buttonCallback?.let {
-                try { accessibilityButtonController.unregisterAccessibilityButtonCallback(it) } catch (_: Exception) {}
-            }
-        }
-        buttonCallback = null
+        if (instance === this) instance = null
         overlay?.removeAll()
         overlay = null
         speaker?.onStateChanged = null
         speaker?.release()
         speaker = null
+        ReadScreenTileService.refresh(this)
     }
 
     // ----- ReaderOverlay.Callbacks
@@ -152,8 +195,18 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         Toast.makeText(this, getString(res), Toast.LENGTH_SHORT).show()
     }
 
-    private companion object {
-        const val TAG = "ScreenReaderService"
-        const val HIDE_DELAY_MS = 150L
+    companion object {
+        private const val TAG = "ScreenReaderService"
+        private const val HIDE_DELAY_MS = 150L
+        /** Lets the notification shade finish collapsing before the selection layer appears. */
+        private const val SHADE_DELAY_MS = 350L
+        private const val START_REQUEST_TTL_MS = 10_000L
+
+        /** The running service, if enabled (same process as the tile). Main thread only. */
+        @Volatile var instance: ScreenReaderService? = null
+            private set
+
+        /** Set by the tile when it turns the service on; the service then starts a selection. */
+        @Volatile var startRequestedAt = 0L
     }
 }

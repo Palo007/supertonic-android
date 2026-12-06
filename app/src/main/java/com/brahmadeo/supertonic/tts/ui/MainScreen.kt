@@ -860,23 +860,39 @@ private fun ScreenReaderRow() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        TextButton(onClick = {
-            try {
-                context.startActivity(
-                    android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            } catch (_: Exception) { }
-        }) {
-            Text(stringResource(AppR.string.screen_reader_open_settings))
+        Column(horizontalAlignment = Alignment.End) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                TextButton(onClick = { requestAddReadScreenTile(context) }) {
+                    Text(stringResource(AppR.string.screen_reader_add_tile))
+                }
+            }
+            TextButton(onClick = {
+                try {
+                    context.startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Exception) { }
+            }) {
+                Text(stringResource(AppR.string.screen_reader_open_settings))
+            }
         }
     }
 }
 
-private fun isScreenReaderEnabled(context: android.content.Context): Boolean {
-    val enabled = android.provider.Settings.Secure.getString(
-        context.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return false
-    val me = android.content.ComponentName(context, com.brahmadeo.supertonic.tts.a11y.ScreenReaderService::class.java)
-    return enabled.split(':').any { android.content.ComponentName.unflattenFromString(it) == me }
+/** Android 13+: the system asks the user to add the Read screen tile to Quick Settings. */
+private fun requestAddReadScreenTile(context: android.content.Context) {
+    if (android.os.Build.VERSION.SDK_INT < 33) return
+    try {
+        val sbm = context.getSystemService(android.app.StatusBarManager::class.java) ?: return
+        sbm.requestAddTileService(
+            android.content.ComponentName(context, com.brahmadeo.supertonic.tts.a11y.ReadScreenTileService::class.java),
+            context.getString(AppR.string.screen_reader_tile_label),
+            android.graphics.drawable.Icon.createWithResource(context, AppR.drawable.ic_tile_read_screen),
+            context.mainExecutor
+        ) { }
+    } catch (_: Exception) { }
 }
+
+private fun isScreenReaderEnabled(context: android.content.Context): Boolean =
+    com.brahmadeo.supertonic.tts.a11y.A11yEnabler.isEnabled(context)

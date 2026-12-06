@@ -36,6 +36,8 @@ class ScreenSpeaker(context: Context) {
 
     private var playing = false
     private var active = false
+    /** One of our reads is running (playing or paused). */
+    val isActive: Boolean get() = active
     /** A read we started is running (ignores the app's own book/queue playback). */
     private var session = false
     /** The service has reported activity for our read (the first (false,false) is its own stop-before-start). */

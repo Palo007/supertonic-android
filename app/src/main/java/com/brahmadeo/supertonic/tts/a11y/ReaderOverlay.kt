@@ -27,7 +27,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Floating bubble + full-screen selection layer, drawn as accessibility overlay windows.
+ * Full-screen selection layer plus a small floating play/pause bubble that is shown only while
+ * one of our reads is running, drawn as accessibility overlay windows.
  * All methods must be called on the main thread.
  */
 class ReaderOverlay(
@@ -139,6 +140,14 @@ class ReaderOverlay(
         this.playing = playing
         this.active = active
         updateBubbleIcon()
+        syncBubble()
+    }
+
+    val isSelecting: Boolean get() = selectionView != null
+
+    /** The bubble exists only while a read runs and the selection layer is not shown. */
+    private fun syncBubble() {
+        if (active && selectionView == null) showBubble() else removeBubbleView()
     }
 
     private inner class BubbleTouch : View.OnTouchListener {
@@ -237,7 +246,7 @@ class ReaderOverlay(
             selectionView = layer
         } catch (e: Exception) {
             Log.w(TAG, "showSelection failed", e)
-            showBubble()
+            syncBubble()
         }
     }
 
@@ -250,7 +259,7 @@ class ReaderOverlay(
                 Log.w(TAG, "remove selection failed", e)
             }
         }
-        showBubble()
+        syncBubble()
     }
 
     /** Re-clamps the bubble after a configuration (rotation) change. */

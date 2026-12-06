@@ -213,14 +213,18 @@
     <string name="v1_deleted_msg">Model v1 deleted successfully</string>
     <!-- Screen reader (own Select to Speak) -->
     <string name="screen_reader_service_label">Supertonic Screen Reader</string>
-    <string name="screen_reader_service_desc">Reads text on your screen aloud with Supertonic voices and the speed, language and voice set in the Supertonic app. Tap the floating button, then tap a paragraph to read from there or drag over an area. Long-press the button to read the whole screen. While reading, tap to pause and long-press to stop. Text on screen is read only when you ask for it and never leaves your phone.</string>
+    <string name="screen_reader_service_desc">Reads text on your screen aloud with Supertonic voices and the speed, language and voice set in the Supertonic app. Tap the Read screen tile in Quick Settings, then tap a paragraph to read from there, drag over an area, or choose Whole screen. While reading, a small button lets you pause (tap) or stop (long-press). Text on screen is read only when you ask for it and never leaves your phone.</string>
     <string name="screen_reader_hint">Tap a paragraph to read from there, or drag to select an area</string>
     <string name="screen_reader_whole_screen">Whole screen</string>
     <string name="screen_reader_cancel">Cancel</string>
     <string name="screen_reader_nothing">No text found here</string>
     <string name="screen_reader_no_model">Open Supertonic to download a voice first</string>
     <string name="screen_reader_label">Screen reader</string>
-    <string name="screen_reader_desc_on">On. Use the floating button to read text from any app.</string>
-    <string name="screen_reader_desc_off">Read text from any app with the app\'s speed and voice. Turn on Supertonic Screen Reader in Accessibility settings.</string>
+    <string name="screen_reader_desc_on">On. Tap the Read screen tile in Quick Settings to read text from any app.</string>
+    <string name="screen_reader_desc_off">Read text from any app with the app\'s speed and voice. Turn on Supertonic Screen Reader in Accessibility settings, then add the Read screen tile to Quick Settings.</string>
     <string name="screen_reader_open_settings">Settings</string>
+    <string name="screen_reader_tile_label">Read screen</string>
+    <string name="screen_reader_tile_reading">Tap to stop</string>
+    <string name="screen_reader_tile_off">Turn on in settings</string>
+    <string name="screen_reader_add_tile">Add tile</string>
 </resources>
