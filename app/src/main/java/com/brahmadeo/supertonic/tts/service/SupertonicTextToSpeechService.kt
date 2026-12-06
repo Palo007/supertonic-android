@@ -266,6 +266,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         val effectiveSpeed = if (requestedRate <= 1.0f) requestedRate
             else (minOf(requestedRate, 1.5f) / 1.25f).coerceIn(1.0f, SupertonicTTS.MAX_NEURAL_SPEED)
         val stretchRate = requestedRate / effectiveSpeed
+        Log.i(SupertonicTTS.PERF_TAG, "tts_service request rate_raw=${request.speechRate} rate=$requestedRate model_speed=$effectiveSpeed stretch=$stretchRate lang=${request.language} caller_uid=${request.callerUid}")
         callback.start(SupertonicTTS.getAudioSampleRate(), android.media.AudioFormat.ENCODING_PCM_16BIT, 1)
         
         val requestedVoice = request.voiceName

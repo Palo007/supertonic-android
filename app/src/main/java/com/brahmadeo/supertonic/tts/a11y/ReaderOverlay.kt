@@ -1,0 +1,397 @@
+package com.brahmadeo.supertonic.tts.a11y
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.brahmadeo.supertonic.tts.R
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Floating bubble + full-screen selection layer, drawn as accessibility overlay windows.
+ * All methods must be called on the main thread.
+ */
+class ReaderOverlay(
+    private val service: AccessibilityService,
+    private val callbacks: Callbacks
+) {
+    interface Callbacks {
+        fun onBubbleTap()
+        fun onBubbleLongPress()
+        fun onTogglePause()
+        fun onStop()
+        fun onTap(x: Int, y: Int)
+        fun onArea(box: Box)
+        fun onWholeScreen()
+    }
+
+    private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val handler = Handler(Looper.getMainLooper())
+    private val prefs = service.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE)
+    private val density = service.resources.displayMetrics.density
+    private val slop = ViewConfiguration.get(service).scaledTouchSlop
+    private val bubbleSize = dp(52)
+
+    private var playing = false
+    private var active = false
+
+    private var bubbleView: FrameLayout? = null
+    private var bubbleIcon: ImageView? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var selectionView: SelectionLayer? = null
+    private var bubbleAttached = false
+    private var selectionAttached = false
+
+    private fun dp(v: Int): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), service.resources.displayMetrics
+    ).toInt()
+
+    private fun screenSize(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= 30) {
+            val b = wm.maximumWindowMetrics.bounds
+            Pair(b.width(), b.height())
+        } else {
+            @Suppress("DEPRECATION")
+            val dm = android.util.DisplayMetrics().also { wm.defaultDisplay.getRealMetrics(it) }
+            Pair(dm.widthPixels, dm.heightPixels)
+        }
+    }
+
+    // ---------------------------------------------------------------- bubble
+
+    fun showBubble() {
+        if (selectionView != null) return
+        val view = bubbleView ?: createBubble().also { bubbleView = it }
+        val (sw, sh) = screenSize()
+        val savedX = prefs.getInt(KEY_X, sw - bubbleSize)
+        val savedY = prefs.getInt(KEY_Y, (sh * 0.35f).toInt())
+        // Re-snap to the nearest edge inside the current screen size (handles rotation).
+        val y = savedY.coerceIn(0, max(0, sh - bubbleSize))
+        val x = if (savedX + bubbleSize / 2 < sw / 2) 0 else max(0, sw - bubbleSize)
+        val lp = bubbleParams ?: WindowManager.LayoutParams(
+            bubbleSize, bubbleSize,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }.also { bubbleParams = it }
+        lp.x = x
+        lp.y = y
+        updateBubbleIcon()
+        try {
+            if (bubbleAttached) wm.updateViewLayout(view, lp) else {
+                wm.addView(view, lp)
+                bubbleAttached = true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "showBubble failed", e)
+        }
+    }
+
+    private fun createBubble(): FrameLayout {
+        val root = FrameLayout(service)
+        root.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xE0303030.toInt())
+        }
+        val icon = ImageView(service).apply {
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        val pad = dp(12)
+        root.addView(icon, FrameLayout.LayoutParams(bubbleSize, bubbleSize).apply { })
+        icon.setPadding(pad, pad, pad, pad)
+        bubbleIcon = icon
+        root.setOnTouchListener(BubbleTouch())
+        return root
+    }
+
+    private fun updateBubbleIcon() {
+        bubbleIcon?.setImageResource(
+            when {
+                playing -> android.R.drawable.ic_media_pause
+                active -> android.R.drawable.ic_media_play
+                else -> android.R.drawable.ic_lock_silent_mode_off
+            }
+        )
+    }
+
+    fun setPlaybackState(playing: Boolean, active: Boolean) {
+        this.playing = playing
+        this.active = active
+        updateBubbleIcon()
+    }
+
+    private inner class BubbleTouch : View.OnTouchListener {
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var startX = 0
+        private var startY = 0
+        private var dragging = false
+        private var longFired = false
+        private val longPress = Runnable {
+            longFired = true
+            if (active) callbacks.onStop() else callbacks.onBubbleLongPress()
+        }
+
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            val lp = bubbleParams ?: return false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = e.rawX; downRawY = e.rawY
+                    startX = lp.x; startY = lp.y
+                    dragging = false; longFired = false
+                    handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downRawX
+                    val dy = e.rawY - downRawY
+                    if (!dragging && !longFired && (abs(dx) > slop || abs(dy) > slop)) {
+                        dragging = true
+                        handler.removeCallbacks(longPress)
+                    }
+                    if (dragging) {
+                        lp.x = (startX + dx).toInt()
+                        lp.y = (startY + dy).toInt()
+                        try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(longPress)
+                    if (dragging) {
+                        snapAndSave(v, lp)
+                    } else if (!longFired) {
+                        v.performClick()
+                        if (active) callbacks.onTogglePause() else callbacks.onBubbleTap()
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(longPress)
+                    if (dragging) snapAndSave(v, lp)
+                }
+            }
+            return true
+        }
+    }
+
+    private fun snapAndSave(v: View, lp: WindowManager.LayoutParams) {
+        val (sw, sh) = screenSize()
+        lp.x = if (lp.x + bubbleSize / 2 < sw / 2) 0 else max(0, sw - bubbleSize)
+        lp.y = lp.y.coerceIn(0, max(0, sh - bubbleSize))
+        try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+        prefs.edit().putInt(KEY_X, lp.x).putInt(KEY_Y, lp.y).apply()
+    }
+
+    private fun removeBubbleView() {
+        val v = bubbleView ?: return
+        handler.removeCallbacksAndMessages(null)
+        if (!bubbleAttached) return
+        bubbleAttached = false
+        try { wm.removeViewImmediate(v) } catch (e: Exception) {
+            Log.w(TAG, "remove bubble failed", e)
+        }
+    }
+
+    // ------------------------------------------------------------- selection
+
+    fun showSelection() {
+        if (selectionView != null) return
+        removeBubbleView()
+        val layer = SelectionLayer()
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        if (Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        try {
+            wm.addView(layer, lp)
+            selectionAttached = true
+            selectionView = layer
+        } catch (e: Exception) {
+            Log.w(TAG, "showSelection failed", e)
+            showBubble()
+        }
+    }
+
+    fun hideSelection() {
+        val v = selectionView ?: return
+        selectionView = null
+        if (selectionAttached) {
+            selectionAttached = false
+            try { wm.removeViewImmediate(v) } catch (e: Exception) {
+                Log.w(TAG, "remove selection failed", e)
+            }
+        }
+        showBubble()
+    }
+
+    /** Re-clamps the bubble after a configuration (rotation) change. */
+    fun onConfigurationChanged() {
+        if (selectionView == null && bubbleAttached) showBubble()
+    }
+
+    fun removeAll() {
+        handler.removeCallbacksAndMessages(null)
+        selectionView?.let { v ->
+            if (selectionAttached) try { wm.removeViewImmediate(v) } catch (_: Exception) {}
+        }
+        selectionAttached = false
+        selectionView = null
+        removeBubbleView()
+        bubbleView = null
+        bubbleIcon = null
+        bubbleParams = null
+    }
+
+    private inner class SelectionLayer : FrameLayout(service) {
+        private val fillPaint = Paint().apply { color = 0x332196F3; style = Paint.Style.FILL }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF2196F3.toInt(); style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat()
+        }
+        private var startX = 0f
+        private var startY = 0f
+        private var curX = 0f
+        private var curY = 0f
+        private var dragging = false
+
+        init {
+            setWillNotDraw(false)
+            setBackgroundColor(0x22000000)
+            addView(buildCard(), LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP
+            ).apply {
+                topMargin = dp(48)
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+            })
+        }
+
+        private fun buildCard(): View {
+            val card = LinearLayout(service).apply {
+                orientation = LinearLayout.VERTICAL
+                isClickable = true // swallow touches so they never reach the layer
+                setPadding(dp(16), dp(12), dp(16), dp(8))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(0xE6303030.toInt())
+                }
+            }
+            card.addView(TextView(service).apply {
+                text = service.getString(R.string.screen_reader_hint)
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            })
+            val row = LinearLayout(service).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+            }
+            row.addView(textButton(service.getString(R.string.screen_reader_whole_screen)) {
+                callbacks.onWholeScreen()
+            })
+            row.addView(textButton(service.getString(R.string.screen_reader_cancel)) {
+                hideSelection()
+            })
+            card.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) })
+            return card
+        }
+
+        private fun textButton(label: String, onClick: () -> Unit) = TextView(service).apply {
+            text = label
+            setTextColor(0xFF90CAF9.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isAllCaps = false
+            gravity = Gravity.CENTER
+            minHeight = dp(48)
+            setPadding(dp(12), 0, dp(12), 0)
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = e.rawX; startY = e.rawY
+                    curX = startX; curY = startY
+                    dragging = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    curX = e.rawX; curY = e.rawY
+                    if (!dragging && (abs(curX - startX) > slop || abs(curY - startY) > slop)) {
+                        dragging = true
+                    }
+                    if (dragging) invalidate()
+                }
+                MotionEvent.ACTION_UP -> {
+                    curX = e.rawX; curY = e.rawY
+                    if (dragging) {
+                        dragging = false
+                        val box = Box(
+                            min(startX, curX).toInt(), min(startY, curY).toInt(),
+                            max(startX, curX).toInt(), max(startY, curY).toInt()
+                        )
+                        invalidate()
+                        callbacks.onArea(box)
+                    } else {
+                        performClick()
+                        callbacks.onTap(curX.toInt(), curY.toInt())
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    invalidate()
+                }
+            }
+            return true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (!dragging) return
+            // rawX/rawY are screen coords; convert to view coords in case the layer is inset.
+            val loc = IntArray(2)
+            getLocationOnScreen(loc)
+            val l = min(startX, curX) - loc[0]
+            val t = min(startY, curY) - loc[1]
+            val r = max(startX, curX) - loc[0]
+            val b = max(startY, curY) - loc[1]
+            canvas.drawRect(l, t, r, b, fillPaint)
+            canvas.drawRect(l, t, r, b, strokePaint)
+        }
+    }
+
+    private companion object {
+        const val TAG = "ReaderOverlay"
+        const val KEY_X = "reader_bubble_x"
+        const val KEY_Y = "reader_bubble_y"
+    }
+}

@@ -59,6 +59,10 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
             this@PlaybackService.synthesizeAndPlay(text, lang, stylePath, speed, steps, startIndex)
         }
 
+        override fun speakOnce(text: String, lang: String, stylePath: String, speed: Float, steps: Int) {
+            this@PlaybackService.synthesizeAndPlay(text, lang, stylePath, speed, steps, 0, oneShot = true)
+        }
+
         override fun addToQueue(text: String, lang: String, stylePath: String, speed: Float, steps: Int, startIndex: Int) {
             this@PlaybackService.addToQueue(text, lang, stylePath, speed, steps, startIndex)
         }
@@ -463,8 +467,12 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
     private var synthesisJob: Job? = null
     private var loadChapterJob: Job? = null
 
-    fun synthesizeAndPlay(text: String, lang: String, stylePath: String, speed: Float, steps: Int, startIndex: Int = 0) {
+    /** True while playing a one-shot read (screen reader): it never chains into the queue or a book. */
+    private var oneShotSession = false
+
+    fun synthesizeAndPlay(text: String, lang: String, stylePath: String, speed: Float, steps: Int, startIndex: Int = 0, oneShot: Boolean = false) {
         perfMarkStart("start idx=$startIndex")
+        oneShotSession = oneShot
         val clampedSpeed = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(speed)
         playbackSpeed = clampedSpeed
         getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit {
@@ -698,7 +706,9 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                         
                         notifyListenerState(true)
 
-                        if (!wasCancelled) {
+                        if (!wasCancelled && oneShotSession) {
+                            stopPlayback()
+                        } else if (!wasCancelled) {
                             // Check queue for next item
                             val nextItem = QueueManager.next()
                             if (nextItem != null) {
@@ -1183,12 +1193,21 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
     }
 
     private fun startForegroundService(status: String, showControls: Boolean) {
-        // Promote to a started service so it doesn't die when all activities unbind
-        startService(Intent(this, PlaybackService::class.java))
-
-        val notification = buildNotification(status, showControls)
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+        // Promote to a started service so it doesn't die when all activities unbind.
+        // From a background context (screen reader with no activity open) Android may refuse
+        // either call; keep playing without the notification rather than crash the process.
+        try {
+            startService(Intent(this, PlaybackService::class.java))
+        } catch (e: Exception) {
+            Log.w(TAG, "startService refused", e)
+        }
+        try {
+            val notification = buildNotification(status, showControls)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+        } catch (e: Exception) {
+            Log.w(TAG, "startForeground refused", e)
+        }
     }
 
     private fun updateNotification(status: String) {

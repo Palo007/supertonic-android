@@ -211,4 +211,16 @@
     <string name="v1_delete_title">Delete Model v1?</string>
     <string name="v1_delete_message">Are you sure you want to delete the Model v1 assets? This will free up ~255MB of storage. You can download them again later if needed.</string>
     <string name="v1_deleted_msg">Model v1 deleted successfully</string>
+    <!-- Screen reader (own Select to Speak) -->
+    <string name="screen_reader_service_label">Supertonic Screen Reader</string>
+    <string name="screen_reader_service_desc">Reads text on your screen aloud with Supertonic voices and the speed, language and voice set in the Supertonic app. Tap the floating button, then tap a paragraph to read from there or drag over an area. Long-press the button to read the whole screen. While reading, tap to pause and long-press to stop. Text on screen is read only when you ask for it and never leaves your phone.</string>
+    <string name="screen_reader_hint">Tap a paragraph to read from there, or drag to select an area</string>
+    <string name="screen_reader_whole_screen">Whole screen</string>
+    <string name="screen_reader_cancel">Cancel</string>
+    <string name="screen_reader_nothing">No text found here</string>
+    <string name="screen_reader_no_model">Open Supertonic to download a voice first</string>
+    <string name="screen_reader_label">Screen reader</string>
+    <string name="screen_reader_desc_on">On. Use the floating button to read text from any app.</string>
+    <string name="screen_reader_desc_off">Read text from any app with the app\'s speed and voice. Turn on Supertonic Screen Reader in Accessibility settings.</string>
+    <string name="screen_reader_open_settings">Settings</string>
 </resources>

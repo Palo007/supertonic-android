@@ -511,6 +511,8 @@ fun MainScreen(
                                 )
                             }
                         }
+
+                        ScreenReaderRow()
                     }
                 }
 
@@ -828,4 +830,53 @@ fun MainScreenPreview() {
             onMiniPlayerPlayPauseClick = {}
         )
     }
+}
+
+/** Status of the app's own screen reader (accessibility service) with a shortcut to turn it on. */
+@Composable
+private fun ScreenReaderRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var enabled by remember { mutableStateOf(isScreenReaderEnabled(context)) }
+    val lifecycle = (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) enabled = isScreenReaderEnabled(context)
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                stringResource(AppR.string.screen_reader_label),
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                stringResource(if (enabled) AppR.string.screen_reader_desc_on else AppR.string.screen_reader_desc_off),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        TextButton(onClick = {
+            try {
+                context.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) { }
+        }) {
+            Text(stringResource(AppR.string.screen_reader_open_settings))
+        }
+    }
+}
+
+private fun isScreenReaderEnabled(context: android.content.Context): Boolean {
+    val enabled = android.provider.Settings.Secure.getString(
+        context.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    ) ?: return false
+    val me = android.content.ComponentName(context, com.brahmadeo.supertonic.tts.a11y.ScreenReaderService::class.java)
+    return enabled.split(':').any { android.content.ComponentName.unflattenFromString(it) == me }
 }

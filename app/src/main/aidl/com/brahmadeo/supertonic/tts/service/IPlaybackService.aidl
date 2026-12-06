@@ -17,4 +17,5 @@ interface IPlaybackService {
     int getSleepTimerSeconds();
     oneway void setSpeed(float speed);
     float getSpeed();
+    oneway void speakOnce(String text, String lang, String stylePath, float speed, int steps);
 }
