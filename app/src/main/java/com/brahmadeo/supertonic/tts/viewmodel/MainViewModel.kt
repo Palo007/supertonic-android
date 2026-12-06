@@ -28,6 +28,7 @@ class MainViewModel : ViewModel() {
     var currentSteps = mutableIntStateOf(DEFAULT_STEPS)
     var isAdvancedNormalizationEnabled = mutableStateOf(false)
     var isAutoLangEnabled = mutableStateOf(true)
+    var sentenceGap = mutableStateOf(com.brahmadeo.supertonic.tts.utils.TextNormalizer.DEFAULT_SENTENCE_GAP)
     var sibilanceMode = mutableIntStateOf(1) // 0: Off, 1: De-esser, 2: High-shelf, 3: Low-pass
 
     // Mini Player State

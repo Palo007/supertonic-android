@@ -754,6 +754,13 @@ class MainActivity : ComponentActivity() {
                             }
                         },
 
+                        sentenceGap = viewModel.sentenceGap.value,
+                        onSentenceGapChange = {
+                            viewModel.sentenceGap.value = it
+                            getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit {
+                                putFloat(com.brahmadeo.supertonic.tts.utils.TextNormalizer.PREF_SENTENCE_GAP, it)
+                            }
+                        },
                         isAutoLangEnabled = viewModel.isAutoLangEnabled.value,
                         onAutoLangEnabledChange = {
                             viewModel.isAutoLangEnabled.value = it
@@ -855,6 +862,10 @@ class MainActivity : ComponentActivity() {
         viewModel.currentSpeed.floatValue = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(validatedSpeed)
         viewModel.currentSteps.intValue = prefs.getInt("diffusion_steps", MainViewModel.DEFAULT_STEPS)
         viewModel.isAdvancedNormalizationEnabled.value = prefs.getBoolean("is_advanced_normalization", false)
+        viewModel.sentenceGap.value = prefs.getFloat(
+            com.brahmadeo.supertonic.tts.utils.TextNormalizer.PREF_SENTENCE_GAP,
+            com.brahmadeo.supertonic.tts.utils.TextNormalizer.DEFAULT_SENTENCE_GAP
+        )
         viewModel.isAutoLangEnabled.value = prefs.getBoolean(com.brahmadeo.supertonic.tts.utils.TextNormalizer.PREF_AUTO_LANG, true)
         val sMode = prefs.getInt("sibilance_reduction_mode", 1)
         viewModel.sibilanceMode.intValue = sMode

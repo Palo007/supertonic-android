@@ -7,6 +7,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import java.util.Locale
+import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +79,8 @@ fun MainScreen(
     onSpeedChange: (Float) -> Unit,
     steps: Int,
     onStepsChange: (Int) -> Unit,
+    sentenceGap: Float = 0.2f,
+    onSentenceGapChange: (Float) -> Unit = {},
 
     isAdvancedNormalizationEnabled: Boolean,
     onAdvancedNormalizationEnabledChange: (Boolean) -> Unit,
@@ -433,6 +436,15 @@ fun MainScreen(
                             valueRange = 1f..10f,
                             steps = 8,
                             displayValue = "$steps steps"
+                        )
+
+                        SliderWithLabel(
+                            label = stringResource(AppR.string.sentence_gap_label),
+                            value = sentenceGap,
+                            onValueChange = { onSentenceGapChange((it * 20).roundToInt() / 20f) },
+                            valueRange = 0f..1f,
+                            steps = 19,
+                            displayValue = String.format(Locale.US, "%.2f s", sentenceGap)
                         )
 
                         val sibilanceOptions = listOf(

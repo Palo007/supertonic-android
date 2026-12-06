@@ -312,9 +312,11 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         
         try {
             val autoLang = com.brahmadeo.supertonic.tts.utils.TextNormalizer.isAutoLangEnabled(this)
-            val sentences = textNormalizer.splitIntoSentences(
+            val ttsPlan = textNormalizer.splitWithPauses(
                 rawText, com.brahmadeo.supertonic.tts.utils.SpeechPlanner.splitLang(requestedLang, autoLang)
             )
+            val sentences = ttsPlan.sentences
+            val ttsGap = com.brahmadeo.supertonic.tts.utils.TextNormalizer.sentenceGapSeconds(this)
             val langSupported: (String) -> Boolean = { l -> AssetManager.isLanguageSupported(modelVersion, l) }
             val sentenceLangs = com.brahmadeo.supertonic.tts.utils.SpeechPlanner.sentenceLangs(
                 sentences, requestedLang, autoLang, langSupported
@@ -368,6 +370,11 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
                     }
                 }
                 if (!success) break
+                if (sentenceIndex < sentences.size - 1) {
+                    // the framework plays at the requested rate already: speech rate scales this too
+                    val gapFrames = (SupertonicTTS.getAudioSampleRate() * ttsGap * ttsPlan.pauses.getOrElse(sentenceIndex) { 1f }).toInt()
+                    if (gapFrames > 0) deliver(ByteArray(gapFrames * 2))
+                }
             }
             if (success) callback.done() else callback.error()
         } finally {

@@ -94,4 +94,21 @@ class SpeechPlannerTest {
         org.junit.Assert.assertEquals("sk", spans.first().lang)
         org.junit.Assert.assertEquals("sk", spans.last().lang)
     }
+
+    @Test
+    fun leadingSlovakConjunctionStaysSlovak() {
+        val s = "Povedal mi, že the quick brown fox jumps over the lazy dog, a potom odišiel domov."
+        val spans = SpeechPlanner.spans(s, "sk", true) { true }
+        org.junit.Assert.assertEquals(s, spans.joinToString("") { it.text })
+        val en = spans.single { it.lang == "en" }
+        org.junit.Assert.assertTrue(en.text, en.text.startsWith("the quick brown fox"))
+        org.junit.Assert.assertTrue(spans.first().text.endsWith("že "))
+    }
+
+    @Test
+    fun peelKeepsSharedWordsAndOneWord() {
+        org.junit.Assert.assertEquals("" to "a big dog", SpeechPlanner.peelLeading("a big dog", "sk", "en"))
+        org.junit.Assert.assertEquals("" to "že", SpeechPlanner.peelLeading("že", "sk", "en"))
+        org.junit.Assert.assertEquals("že aby " to "you go", SpeechPlanner.peelLeading("že aby you go", "sk", "en"))
+    }
 }

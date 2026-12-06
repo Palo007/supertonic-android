@@ -479,7 +479,9 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
             stopPlayback(removeNotification = false)
             
             val autoLang = TextNormalizer.isAutoLangEnabled(this@PlaybackService)
-            val sentences = textNormalizer.splitIntoSentences(text, SpeechPlanner.splitLang(lang, autoLang))
+            val plan = textNormalizer.splitWithPauses(text, SpeechPlanner.splitLang(lang, autoLang))
+            val sentences = plan.sentences
+            val gapSeconds = TextNormalizer.sentenceGapSeconds(this@PlaybackService)
             val totalSentences = sentences.size
             val validStartIndex = if (startIndex in 0 until totalSentences) startIndex else 0
             
@@ -536,6 +538,16 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                             preBufferComplete.complete(Unit)
                         }
                     }
+                    // Silence after a sentence item: gap x layout multiplier, in heard seconds
+                    // (scaled by the playback speed, which also speeds up silence). Not counted
+                    // toward the pre-buffer, and never cached with the speech.
+                    suspend fun emitPause(index: Int) {
+                        val mult = plan.pauses.getOrElse(index) { 1f }
+                        val frames = (rate * gapSeconds * mult * playbackSpeed).toInt()
+                        if (frames <= 0) return
+                        perfProducedFrames.addAndGet(frames.toLong())
+                        channel.send(PlaybackItem(index, ByteArray(frames * 2)))
+                    }
 
                     for (index in validStartIndex until totalSentences) {
                         if (SupertonicTTS.isCancelled() || !isActive) break
@@ -569,6 +581,7 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                             Log.i(SupertonicTTS.PERF_TAG, "item idx=$index cache_hit audio_ms=${cached.size / 2 * 1000L / rate.coerceAtLeast(1)}")
                             perfProducedFrames.addAndGet((cached.size / 2).toLong())
                             emit(PlaybackItem(index, cached))
+                            emitPause(index)
                             continue
                         }
 
@@ -592,6 +605,7 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                             if (audioData != null && audioData.isNotEmpty()) {
                                 com.brahmadeo.supertonic.tts.utils.PcmCache.put(cacheKey, audioData)
                                 emit(PlaybackItem(index, audioData))
+                                emitPause(index)
                             }
                         } else {
                             val whole = ByteArrayOutputStream()
@@ -628,6 +642,7 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                                 whole.write(out)
                                 emit(PlaybackItem(index, out))
                             }
+                            if (whole.size() > 0) emitPause(index)
                             if (complete && whole.size() > 0) {
                                 com.brahmadeo.supertonic.tts.utils.PcmCache.put(cacheKey, whole.toByteArray())
                             }
@@ -1098,7 +1113,9 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                     }
 
                     val autoLang = TextNormalizer.isAutoLangEnabled(this@PlaybackService)
-                    val sentences = textNormalizer.splitIntoSentences(text, SpeechPlanner.splitLang(lang, autoLang))
+                    val exportPlan = textNormalizer.splitWithPauses(text, SpeechPlanner.splitLang(lang, autoLang))
+                    val sentences = exportPlan.sentences
+                    val exportGap = TextNormalizer.sentenceGapSeconds(this@PlaybackService)
                     if (sentences.isEmpty()) {
                         Log.w(TAG, "Export: No sentences found")
                         return@launch
@@ -1133,6 +1150,10 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                             }
                         }
                         if (SupertonicTTS.isCancelled()) break
+                        if (spans.isNotEmpty() && index < sentences.size - 1) {
+                            val gapFrames = (SupertonicTTS.getAudioSampleRate() * exportGap * exportPlan.pauses.getOrElse(index) { 1f }).toInt()
+                            if (gapFrames > 0) outputStream.write(ByteArray(gapFrames * 2))
+                        }
                     }
                     
                     if (isActive && !SupertonicTTS.isCancelled() && outputStream.size() > 0) {

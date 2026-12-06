@@ -18,7 +18,7 @@ object LanguageDetector {
     private val WORD_RE = Regex("[\\p{L}\\p{N}_]+")
     private val SPAN_RE = UnicodeRegex.regex("[.!?]+\\s+|\\n+")
 
-    private fun stripDiacritics(text: String): String =
+    internal fun stripDiacritics(text: String): String =
         COMBINING_RE.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "")
 
     internal val SK_STOPWORD_LIST: List<String> = listOf(
@@ -84,6 +84,13 @@ object LanguageDetector {
 
     internal val SK_STOPWORDS: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { SK_STOPWORD_LIST.toHashSet() }
     internal val EN_STOPWORDS: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { EN_STOPWORD_LIST.toHashSet() }
+
+    /** Stopword set for a language code, or null when there is none (only sk/en have one). */
+    internal fun stopwordsFor(lang: String): Set<String>? = when (lang) {
+        "sk" -> SK_STOPWORDS
+        "en" -> EN_STOPWORDS
+        else -> null
+    }
 
     private fun words(text: String): List<String> =
         WORD_RE.findAll(text.lowercase()).map { it.value }.toList()

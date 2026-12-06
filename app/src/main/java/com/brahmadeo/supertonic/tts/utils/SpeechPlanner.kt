@@ -60,20 +60,61 @@ object SpeechPlanner {
         cuts.removeAll { it <= 0 || it >= sentence.length }
         if (cuts.isEmpty()) return single
 
-        val out = ArrayList<SpeechSpan>()
+        val raw = ArrayList<SpeechSpan>()
         var start = 0
         for (end in cuts + sentence.length) {
             val piece = sentence.substring(start, end)
             start = end
-            val lang = pieceLang(piece, sentenceLang, isSupported)
-            val prev = out.lastOrNull()
-            if (prev != null && prev.lang == lang) {
-                out[out.size - 1] = SpeechSpan(prev.text + piece, lang)
-            } else {
-                out.add(SpeechSpan(piece, lang))
+            raw.add(SpeechSpan(piece, pieceLang(piece, sentenceLang, isSupported)))
+        }
+
+        val out = ArrayList<SpeechSpan>()
+        for (span in raw) {
+            var piece = span
+            if (piece.lang != sentenceLang) {
+                // "…povedal, že the quick brown fox…": the cut fell before "že", a word only the
+                // sentence's own language has. Hand such leading words back to that language.
+                val (head, tail) = peelLeading(piece.text, sentenceLang, piece.lang)
+                if (head.isNotEmpty()) {
+                    append(out, SpeechSpan(head, sentenceLang))
+                    piece = SpeechSpan(tail, piece.lang)
+                }
             }
+            append(out, piece)
         }
         return out
+    }
+
+    private fun append(out: MutableList<SpeechSpan>, span: SpeechSpan) {
+        if (span.text.isEmpty()) return
+        val prev = out.lastOrNull()
+        if (prev != null && prev.lang == span.lang) {
+            out[out.size - 1] = SpeechSpan(prev.text + span.text, span.lang)
+        } else {
+            out.add(span)
+        }
+    }
+
+    private val LEADING_WORD_RE = Regex("^(\\s*)([\\p{L}\\p{N}_]+)(\\s+)")
+
+    /**
+     * Splits off leading words that are stopwords of [fromLang] but not of [toLang] (Slovak
+     * "že", "aby", "lebo" before an English clause). Keeps at least one word in the tail.
+     * Returns (head, tail) with head + tail == text; head is "" when nothing moves.
+     */
+    internal fun peelLeading(text: String, fromLang: String, toLang: String): Pair<String, String> {
+        val from = LanguageDetector.stopwordsFor(fromLang) ?: return "" to text
+        val to = LanguageDetector.stopwordsFor(toLang) ?: emptySet()
+        var at = 0
+        while (true) {
+            val m = LEADING_WORD_RE.find(text.substring(at)) ?: break
+            val w = LanguageDetector.stripDiacritics(m.groupValues[2].lowercase())
+            if (w !in from || w in to) break
+            val next = at + m.value.length
+            if (wordCount(text.substring(next)) < 1) break
+            at = next
+        }
+        return text.substring(0, at) to text.substring(at)
     }
 
     private fun pieceLang(piece: String, sentenceLang: String, isSupported: (String) -> Boolean): String {

@@ -243,6 +243,13 @@ class TextNormalizer {
         private val currencyNormalizer = CurrencyNormalizer()
 
         const val PREF_AUTO_LANG = "auto_lang_detect"
+        const val PREF_SENTENCE_GAP = "sentence_gap"
+        const val DEFAULT_SENTENCE_GAP = 0.2f
+
+        /** Silence after each sentence item in heard seconds; layout pauses are multiples of it. */
+        fun sentenceGapSeconds(context: android.content.Context): Float =
+            context.getSharedPreferences("SupertonicPrefs", android.content.Context.MODE_PRIVATE)
+                .getFloat(PREF_SENTENCE_GAP, DEFAULT_SENTENCE_GAP).coerceIn(0f, 2f)
 
         /** Per-sentence Slovak/English auto detection (Settings toggle, on by default). */
         fun isAutoLangEnabled(context: android.content.Context): Boolean =
@@ -379,8 +386,35 @@ class TextNormalizer {
         return normalized
     }
 
-    fun splitIntoSentences(text: String, lang: String = "en"): List<String> {
-        return SupertonicTTS.chunkText(text, lang)
+    fun splitIntoSentences(text: String, lang: String = "en"): List<String> =
+        splitWithPauses(text, lang).sentences
+
+    /** Playback items plus the pause after each one, as a multiple of the sentence gap. */
+    data class SentencePlan(val sentences: List<String>, val pauses: List<Float>)
+
+    /**
+     * Splits block by block (see [LayoutPlanner]) so a heading, a list item or a paragraph never
+     * runs into the next one, and gives the last item of each block the pause its layout asks for:
+     * sentence x1.0, line break x1.6, blank line x2.5, heading x3.5. Every caller (playback,
+     * display, export, system TTS) must use this so sentence indices line up.
+     */
+    fun splitWithPauses(text: String, lang: String = "en"): SentencePlan {
+        val sentences = ArrayList<String>()
+        val pauses = ArrayList<Float>()
+        for ((block, newlines) in LayoutPlanner.plan(text)) {
+            val chunks = SupertonicTTS.chunkText(block, lang).filter { c -> c.any { it.isLetterOrDigit() } }
+            if (chunks.isEmpty()) continue
+            for (c in chunks) {
+                sentences.add(c)
+                pauses.add(LayoutPlanner.PAUSE_SENTENCE)
+            }
+            pauses[pauses.size - 1] = LayoutPlanner.pauseFor(newlines)
+        }
+        if (sentences.isEmpty()) {
+            val whole = SupertonicTTS.chunkText(text, lang)
+            return SentencePlan(whole, whole.map { LayoutPlanner.PAUSE_SENTENCE })
+        }
+        return SentencePlan(sentences, pauses)
     }
 
     /**
