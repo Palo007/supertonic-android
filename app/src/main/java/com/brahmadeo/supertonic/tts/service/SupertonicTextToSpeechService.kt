@@ -40,6 +40,8 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         const val VOLUME_BOOST_FACTOR = 2.5f
         /** Max piece length (bytes) for the progressive first chunk (whole sentences only). */
         const val PROGRESSIVE_MAX_LEN = 100
+        /** Fastest rate honoured from the system TTS slider / Select to Speak (model speed x stretch). */
+        const val MAX_SYSTEM_RATE = 4.0f
     }
 
     override fun onCreate() {
@@ -257,7 +259,13 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
             }
         }
         val rawText = request.charSequenceText?.toString() ?: return
-        val effectiveSpeed = (request.speechRate / 100.0f).coerceIn(SupertonicTTS.MIN_SPEED, SupertonicTTS.MAX_NEURAL_SPEED)
+        // Requested rate (Android TTS settings / Select to Speak). The model only stays clean up to
+        // ~1.5x and drops last words past that, so like the Windows reader it is asked for
+        // min(rate, 1.5) / 1.25 and the rest is done by a pitch-preserving time-stretch.
+        val requestedRate = (request.speechRate / 100.0f).coerceIn(SupertonicTTS.MIN_SPEED, MAX_SYSTEM_RATE)
+        val effectiveSpeed = if (requestedRate <= 1.0f) requestedRate
+            else (minOf(requestedRate, 1.5f) / 1.25f).coerceIn(1.0f, SupertonicTTS.MAX_NEURAL_SPEED)
+        val stretchRate = requestedRate / effectiveSpeed
         callback.start(SupertonicTTS.getAudioSampleRate(), android.media.AudioFormat.ENCODING_PCM_16BIT, 1)
         
         val requestedVoice = request.voiceName
@@ -265,12 +273,21 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         val prefs = attributionContext.getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
         val preferredEngine = prefs.getString("preferred_model_engine", "default") ?: "default"
 
-        val modelVersion = if (requestedVoice != null && requestedVoice.contains("-supertonic-")) {
+        val resolvedVersion = if (requestedVoice != null && requestedVoice.contains("-supertonic-")) {
              val langPrefix = requestedVoice.substringBefore("-supertonic-")
              AssetManager.resolveModelVersion(preferredEngine, langPrefix)
         } else {
              AssetManager.resolveModelVersion(preferredEngine, requestedLang)
         }
+        // Slovak/English auto-detection needs a model that speaks both. English alone would pick
+        // the English-only v1 and Slovak text would be read by an English model, so use v3
+        // whenever detection is on, the request is sk/en and v3 is downloaded.
+        val autoForModel = com.brahmadeo.supertonic.tts.utils.TextNormalizer.isAutoLangEnabled(this)
+        val modelVersion = if (autoForModel &&
+            com.brahmadeo.supertonic.tts.utils.SpeechPlanner.isAutoCapable(requestedLang) &&
+            !AssetManager.isLanguageSupported(resolvedVersion, if (requestedLang == "en") "sk" else "en") &&
+            AssetManager.isVersionReady(this, "v3")
+        ) "v3" else resolvedVersion
         
         val voiceFile = if (requestedVoice != null && requestedVoice.contains("-supertonic-")) {
             val fileName = requestedVoice.substringAfter("-supertonic-")
@@ -284,7 +301,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         var stylePath = File(voiceStyleDir, voiceFile).absolutePath
         
         // Ensure stylePath is within the intended directory
-        if (!File(stylePath).canonicalPath.startsWith(voiceStyleDir.canonicalPath)) {
+        if (!File(stylePath).canonicalPath.startsWith(voiceStyleDir.canonicalPath) || !File(stylePath).exists()) {
             stylePath = File(voiceStyleDir, "F3.json").absolutePath
         }
         
@@ -364,15 +381,15 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
                     val audioData = SupertonicTTS.generateAudio(piece, pieceSpan.lang, stylePath, effectiveSpeed, 0.0f, steps, VOLUME_BOOST_FACTOR, null, sibilanceMode)
                     if (audioData != null && audioData.isNotEmpty()) {
                         if (pieceIndex > 0) {
-                            deliver(ByteArray(((SupertonicTTS.getAudioSampleRate() * 0.1f).toInt()) * 2))
+                            deliver(ByteArray(((SupertonicTTS.getAudioSampleRate() * 0.1f / requestedRate).toInt()) * 2))
                         }
-                        deliver(audioData)
+                        deliver(com.brahmadeo.supertonic.tts.utils.TimeStretch.stretchPcm16(audioData, stretchRate))
                     }
                 }
                 if (!success) break
                 if (sentenceIndex < sentences.size - 1) {
-                    // the framework plays at the requested rate already: speech rate scales this too
-                    val gapFrames = (SupertonicTTS.getAudioSampleRate() * ttsGap * ttsPlan.pauses.getOrElse(sentenceIndex) { 1f }).toInt()
+                    // heard seconds at the requested rate, like the speech itself
+                    val gapFrames = (SupertonicTTS.getAudioSampleRate() * ttsGap * ttsPlan.pauses.getOrElse(sentenceIndex) { 1f } / requestedRate).toInt()
                     if (gapFrames > 0) deliver(ByteArray(gapFrames * 2))
                 }
             }
