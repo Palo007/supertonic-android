@@ -29,6 +29,8 @@ import com.brahmadeo.supertonic.tts.R
 import com.brahmadeo.supertonic.tts.SupertonicTTS
 import com.brahmadeo.supertonic.tts.utils.QueueItem
 import com.brahmadeo.supertonic.tts.utils.QueueManager
+import com.brahmadeo.supertonic.tts.utils.SpeechPlanner
+import com.brahmadeo.supertonic.tts.utils.SpeechSpan
 import com.brahmadeo.supertonic.tts.utils.TextNormalizer
 import com.brahmadeo.supertonic.tts.utils.WavUtils
 import kotlinx.coroutines.CompletableDeferred
@@ -321,29 +323,45 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
     private fun prefetchNextQueueItem(currentStylePath: String, currentLang: String) {
         val next = QueueManager.peek() ?: return
         if (modelVersionFor(next.stylePath, next.lang) != modelVersionFor(currentStylePath, currentLang)) return
-        val nextSentences = textNormalizer.splitIntoSentences(next.text, next.lang)
+        val autoLang = TextNormalizer.isAutoLangEnabled(this)
+        val nextSentences = textNormalizer.splitIntoSentences(next.text, SpeechPlanner.splitLang(next.lang, autoLang))
         if (nextSentences.isEmpty()) return
         val idx = if (next.startIndex in nextSentences.indices) next.startIndex else 0
         val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
         val isAdvancedEnabled = prefs.getBoolean("is_advanced_normalization", false)
         val sibilanceMode = prefs.getInt("sibilance_reduction_mode", 1)
-        val normalized = textNormalizer.normalize(nextSentences[idx], next.lang, isAdvancedEnabled)
-        val first = if (isProgressiveLang(next.lang)) {
-            SupertonicTTS.chunkTextMax(normalized, next.lang, PROGRESSIVE_MAX_LEN).first()
-        } else normalized
+        val nextVersion = modelVersionFor(next.stylePath, next.lang)
+        val supported: (String) -> Boolean = { l ->
+            com.brahmadeo.supertonic.tts.utils.AssetManager.isLanguageSupported(nextVersion, l)
+        }
+        val sentenceLang = SpeechPlanner.sentenceLangs(nextSentences, next.lang, autoLang, supported)
+            .getOrElse(idx) { next.lang }
+        val spans = textNormalizer.normalizeSpans(nextSentences[idx], sentenceLang, autoLang, isAdvancedEnabled, supported)
+        if (spans.isEmpty()) return
+        val firstLang = spans[0].lang
+        val first = if (spans.size == 1 && isProgressiveLang(firstLang)) {
+            SupertonicTTS.chunkTextMax(spans[0].text, firstLang, PROGRESSIVE_MAX_LEN).first()
+        } else spans[0].text
         val key = com.brahmadeo.supertonic.tts.utils.PcmCache.key(
-            SupertonicTTS.currentModelKey(), first, next.lang, next.stylePath, next.steps, sibilanceMode, VOLUME_BOOST_FACTOR
+            SupertonicTTS.currentModelKey(), first, firstLang, next.stylePath, next.steps, sibilanceMode, VOLUME_BOOST_FACTOR
         )
         if (com.brahmadeo.supertonic.tts.utils.PcmCache.get(key) != null) return
         val t0 = android.os.SystemClock.elapsedRealtime()
         val data = SupertonicTTS.generateAudio(
-            first, next.lang, next.stylePath, 1.0f, 0.0f, next.steps, VOLUME_BOOST_FACTOR, null, sibilanceMode
+            first, firstLang, next.stylePath, 1.0f, 0.0f, next.steps, VOLUME_BOOST_FACTOR, null, sibilanceMode
         )
         if (data != null && data.isNotEmpty()) {
             com.brahmadeo.supertonic.tts.utils.PcmCache.put(key, data)
             Log.i(SupertonicTTS.PERF_TAG, "prefetch queue_next chars=${first.length} synth_ms=${android.os.SystemClock.elapsedRealtime() - t0}")
         }
     }
+
+    /** Cache key text for a sentence's spans: plain text for one span, tagged pieces for a mix. */
+    private fun spanKeyText(spans: List<SpeechSpan>): String =
+        if (spans.size == 1) spans[0].text else spans.joinToString("\u0001") { it.lang + ":" + it.text }
+
+    private fun spanKeyLang(spans: List<SpeechSpan>): String =
+        if (spans.size == 1) spans[0].lang else "mix"
 
     private fun isProgressiveLang(lang: String): Boolean {
         val l = lang.lowercase()
@@ -358,6 +376,7 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
         super.onCreate()
         createNotificationChannel()
         com.brahmadeo.supertonic.tts.utils.LexiconManager.load(this)
+        TextNormalizer.ensureSlovakData(this)
         QueueManager.initialize(this)
 
         audioManager = attributionContext.getSystemService(AUDIO_SERVICE) as AudioManager
@@ -459,7 +478,8 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
             
             stopPlayback(removeNotification = false)
             
-            val sentences = textNormalizer.splitIntoSentences(text, lang)
+            val autoLang = TextNormalizer.isAutoLangEnabled(this@PlaybackService)
+            val sentences = textNormalizer.splitIntoSentences(text, SpeechPlanner.splitLang(lang, autoLang))
             val totalSentences = sentences.size
             val validStartIndex = if (startIndex in 0 until totalSentences) startIndex else 0
             
@@ -489,6 +509,11 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                     Log.i(TAG, "Reinitializing engine for $modelVersion at $modelPath")
                     SupertonicTTS.initialize(modelPath, libPath)
                 }
+                val langSupported: (String) -> Boolean = { l ->
+                    com.brahmadeo.supertonic.tts.utils.AssetManager.isLanguageSupported(modelVersion, l)
+                }
+                // One language per sentence (sticky across short ones); all `lang` when auto is off.
+                val sentenceLangs = SpeechPlanner.sentenceLangs(sentences, lang, autoLang, langSupported)
 
                 // Channel size 10 to allow producer to stay ahead
                 val channel = kotlinx.coroutines.channels.Channel<PlaybackItem>(10)
@@ -521,15 +546,22 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                         if (SupertonicTTS.isCancelled() || !isActive || !isSynthesizing) break
 
                         val sentence = sentences[index]
-                        val sentenceLang = lang // Strict enforcement as per requirement
+                        val sentenceLang = sentenceLangs.getOrElse(index) { lang }
                         
                         val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
                         val isAdvancedEnabled = prefs.getBoolean("is_advanced_normalization", false)
                         val sibilanceMode = prefs.getInt("sibilance_reduction_mode", 1)
-                        val normalizedText = textNormalizer.normalize(sentence, sentenceLang, isAdvancedEnabled)
+                        // Usually one span; a confident language switch inside the sentence gives several.
+                        val spans = textNormalizer.normalizeSpans(sentence, sentenceLang, autoLang, isAdvancedEnabled, langSupported)
+                        if (spans.isEmpty()) continue // nothing speakable left (a URL, a markdown rule...)
+                        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                            Log.d(TAG, "speak[$index] " + spans.joinToString(" | ") { "${it.lang}: ${it.text}" })
+                        }
+                        val normalizedText = spans[0].text
+                        val spanLang = spans[0].lang
 
                         val cacheKey = com.brahmadeo.supertonic.tts.utils.PcmCache.key(
-                            SupertonicTTS.currentModelKey(), normalizedText, sentenceLang, stylePath,
+                            SupertonicTTS.currentModelKey(), spanKeyText(spans), spanKeyLang(spans), stylePath,
                             steps, sibilanceMode, VOLUME_BOOST_FACTOR
                         )
                         val cached = com.brahmadeo.supertonic.tts.utils.PcmCache.get(cacheKey)
@@ -540,17 +572,20 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                             continue
                         }
 
-                        // Progressive first item: whole-sentence pieces (Rust splitter), same index.
-                        val pieces = if (index == validStartIndex && isProgressiveLang(sentenceLang)) {
-                            SupertonicTTS.chunkTextMax(normalizedText, sentenceLang, PROGRESSIVE_MAX_LEN)
+                        // Mixed-language sentence: one piece per span, each in its own language.
+                        // Otherwise the progressive first item: whole-sentence pieces (Rust splitter), same index.
+                        val pieces: List<SpeechSpan> = if (spans.size > 1) {
+                            spans
+                        } else if (index == validStartIndex && isProgressiveLang(spanLang)) {
+                            SupertonicTTS.chunkTextMax(normalizedText, spanLang, PROGRESSIVE_MAX_LEN).map { SpeechSpan(it, spanLang) }
                         } else {
-                            listOf(normalizedText)
+                            spans
                         }
 
                         if (pieces.size <= 1) {
                             val synthStart = android.os.SystemClock.elapsedRealtime()
                             val audioData = SupertonicTTS.generateAudio(
-                                normalizedText, sentenceLang, stylePath, 1.0f, bufferedSeconds(rate), steps, VOLUME_BOOST_FACTOR, null, sibilanceMode
+                                normalizedText, spanLang, stylePath, 1.0f, bufferedSeconds(rate), steps, VOLUME_BOOST_FACTOR, null, sibilanceMode
                             )
                             perfLogItem(index, 0, synthStart, audioData, steps, normalizedText.length)
 
@@ -561,13 +596,15 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                         } else {
                             val whole = ByteArrayOutputStream()
                             var complete = true
-                            for ((pieceIndex, piece) in pieces.withIndex()) {
+                            for ((pieceIndex, pieceSpan) in pieces.withIndex()) {
+                                val piece = pieceSpan.text
+                                val pieceLang = pieceSpan.lang
                                 while (!isPlaying && isSynthesizing && isActive) {
                                     delay(100.milliseconds)
                                 }
                                 if (SupertonicTTS.isCancelled() || !isActive || !isSynthesizing) { complete = false; break }
                                 val pieceKey = com.brahmadeo.supertonic.tts.utils.PcmCache.key(
-                                    SupertonicTTS.currentModelKey(), piece, sentenceLang, stylePath,
+                                    SupertonicTTS.currentModelKey(), piece, pieceLang, stylePath,
                                     steps, sibilanceMode, VOLUME_BOOST_FACTOR
                                 )
                                 val prefetched = com.brahmadeo.supertonic.tts.utils.PcmCache.get(pieceKey)
@@ -578,7 +615,7 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                                 } else {
                                     val synthStart = android.os.SystemClock.elapsedRealtime()
                                     val d = SupertonicTTS.generateAudio(
-                                        piece, sentenceLang, stylePath, 1.0f, bufferedSeconds(rate), steps, VOLUME_BOOST_FACTOR, null, sibilanceMode
+                                        piece, pieceLang, stylePath, 1.0f, bufferedSeconds(rate), steps, VOLUME_BOOST_FACTOR, null, sibilanceMode
                                     )
                                     perfLogItem(index, pieceIndex + 1, synthStart, d, steps, piece.length)
                                     d
@@ -1060,11 +1097,16 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                         SupertonicTTS.initialize(modelPath, libPath)
                     }
 
-                    val sentences = textNormalizer.splitIntoSentences(text, lang)
+                    val autoLang = TextNormalizer.isAutoLangEnabled(this@PlaybackService)
+                    val sentences = textNormalizer.splitIntoSentences(text, SpeechPlanner.splitLang(lang, autoLang))
                     if (sentences.isEmpty()) {
                         Log.w(TAG, "Export: No sentences found")
                         return@launch
                     }
+                    val exportSupported: (String) -> Boolean = { l ->
+                        com.brahmadeo.supertonic.tts.utils.AssetManager.isLanguageSupported(modelVersion, l)
+                    }
+                    val exportLangs = SpeechPlanner.sentenceLangs(sentences, lang, autoLang, exportSupported)
 
                     val outputStream = ByteArrayOutputStream()
                     for ((index, sentence) in sentences.withIndex()) {
@@ -1077,15 +1119,20 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
                         val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
                         val isAdvancedEnabled = prefs.getBoolean("is_advanced_normalization", false)
                         val sibilanceMode = prefs.getInt("sibilance_reduction_mode", 1)
-                        val normalizedText = textNormalizer.normalize(sentence, lang, isAdvancedEnabled)
+                        val spans = textNormalizer.normalizeSpans(
+                            sentence, exportLangs.getOrElse(index) { lang }, autoLang, isAdvancedEnabled, exportSupported
+                        )
 
                         val exportSpeed = speed.coerceIn(SupertonicTTS.MIN_SPEED, SupertonicTTS.MAX_NEURAL_SPEED)
-                        val audioData = SupertonicTTS.generateAudio(normalizedText, lang, stylePath, exportSpeed, 0.0f, steps, VOLUME_BOOST_FACTOR, null, sibilanceMode)
-                        if (audioData != null && audioData.isNotEmpty()) {
-                            outputStream.write(audioData)
-                        } else if (SupertonicTTS.isCancelled()) {
-                            break
+                        for (span in spans) {
+                            val audioData = SupertonicTTS.generateAudio(span.text, span.lang, stylePath, exportSpeed, 0.0f, steps, VOLUME_BOOST_FACTOR, null, sibilanceMode)
+                            if (audioData != null && audioData.isNotEmpty()) {
+                                outputStream.write(audioData)
+                            } else if (SupertonicTTS.isCancelled()) {
+                                break
+                            }
                         }
+                        if (SupertonicTTS.isCancelled()) break
                     }
                     
                     if (isActive && !SupertonicTTS.isCancelled() && outputStream.size() > 0) {

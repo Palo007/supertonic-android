@@ -81,6 +81,8 @@ fun MainScreen(
 
     isAdvancedNormalizationEnabled: Boolean,
     onAdvancedNormalizationEnabledChange: (Boolean) -> Unit,
+    isAutoLangEnabled: Boolean = true,
+    onAutoLangEnabledChange: (Boolean) -> Unit = {},
 
     sibilanceMode: Int,
     onSibilanceModeChange: (Int) -> Unit,
@@ -452,7 +454,30 @@ fun MainScreen(
                             }
                         )
 
-                        if (currentLangCode != "en" && currentLangCode != "ko") {
+                        if (currentLangCode == "sk" || currentLangCode == "en") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(AppR.string.auto_lang_label),
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                    Text(
+                                        stringResource(AppR.string.auto_lang_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = isAutoLangEnabled,
+                                    onCheckedChange = onAutoLangEnabledChange
+                                )
+                            }
+                        }
+                        // Slovak has its own number/date rules; the English-style toggle does not apply.
+                        if (currentLangCode != "en" && currentLangCode != "ko" && currentLangCode != "sk") {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()

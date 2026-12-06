@@ -2,6 +2,8 @@ package com.brahmadeo.supertonic.tts.utils
 
 import java.util.regex.Pattern
 import com.brahmadeo.supertonic.tts.SupertonicTTS
+import com.brahmadeo.supertonic.tts.utils.sk.SlovakPronunciation
+import com.brahmadeo.supertonic.tts.utils.sk.SlovakTextNormalizer
 
 /**
  * Enhanced TextNormalizer with comprehensive rule set
@@ -239,17 +241,57 @@ class TextNormalizer {
         }
     }
         private val currencyNormalizer = CurrencyNormalizer()
+
+        const val PREF_AUTO_LANG = "auto_lang_detect"
+
+        /** Per-sentence Slovak/English auto detection (Settings toggle, on by default). */
+        fun isAutoLangEnabled(context: android.content.Context): Boolean =
+            context.getSharedPreferences("SupertonicPrefs", android.content.Context.MODE_PRIVATE)
+                .getBoolean(PREF_AUTO_LANG, true)
+
+        /**
+         * Loads the Slovak data assets once per process (cheap no-op afterwards). Safe to call
+         * from any startup path; missing assets degrade to "no Slovak respelling".
+         */
+        @Volatile private var slovakLoaded = false
+        fun ensureSlovakData(context: android.content.Context) {
+            if (slovakLoaded) return
+            synchronized(this) {
+                if (slovakLoaded) return
+                val assets = context.applicationContext.assets
+                val open: (String) -> java.io.InputStream? = { name ->
+                    try { assets.open(name) } catch (_: Exception) { null }
+                }
+                try {
+                    open("sk/sk_nouns_a.json")?.use { SlovakTextNormalizer.loadNounsA(it.bufferedReader().readText()) }
+                } catch (e: Exception) {
+                    android.util.Log.w("TextNormalizer", "sk_nouns_a.json not loaded", e)
+                }
+                SlovakPronunciation.load(open)
+                slovakLoaded = true
+            }
+        }
     }
 
     fun normalize(text: String, lang: String = "en", isAdvancedEnabled: Boolean = false): String {
         val lowerLang = lang.lowercase()
         
-        // Remove soft hyphens (\u00AD) globally
-        val cleanText = text.replace("\u00AD", "")
-        
+        val baseLang = lowerLang.substringBefore('-').substringBefore('_')
+
+        // Remove soft hyphens (\u00AD) globally, then drop web/chat noise (URLs, markdown, citations)
+        val preprocessed = TextPreprocessor.preprocess(text.replace("\u00AD", ""))
+        if (preprocessed.isBlank()) return ""
+
+        // Slovak has its own chain: numbers -> caps -> user Lexicon -> pronunciation respelling
+        if (baseLang == "sk") {
+            return normalizeSlovak(preprocessed)
+        }
+
+        val cleanText = CapsNormalizer.normalize(preprocessed, baseLang)
+
         // 1. Lexicon applies to all languages except Korean
         val processedText = if (lowerLang != "ko") {
-            LexiconManager.apply(cleanText)
+            LexiconManager.apply(cleanText, baseLang)
         } else {
             cleanText
         }
@@ -339,6 +381,37 @@ class TextNormalizer {
 
     fun splitIntoSentences(text: String, lang: String = "en"): List<String> {
         return SupertonicTTS.chunkText(text, lang)
+    }
+
+    /**
+     * Slovak chain, in the order the Windows reader uses: numbers/dates first (so an expanded
+     * word is never read as shouting), then caps, then the user's Lexicon (it can still override
+     * anything produced above), then the built-in respelling for the Supertonic model (a word the
+     * user rewrote no longer matches its keys, so the user's spelling wins).
+     */
+    private fun normalizeSlovak(text: String): String {
+        var t = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC)
+        t = SlovakTextNormalizer.normalize(t)
+        t = CapsNormalizer.normalize(t, "sk")
+        t = LexiconManager.apply(t, "sk")
+        return SlovakPronunciation.apply(t)
+    }
+
+    /**
+     * One sentence -> the pieces to synthesize, each normalized in its own language.
+     * With auto detection off (or a base language other than sk/en) this is a single piece.
+     * Pieces that normalize to nothing are dropped, so the result may be empty.
+     */
+    fun normalizeSpans(
+        sentence: String,
+        sentenceLang: String,
+        autoDetect: Boolean,
+        isAdvancedEnabled: Boolean,
+        isSupported: (String) -> Boolean
+    ): List<SpeechSpan> {
+        return SpeechPlanner.spans(sentence, sentenceLang, autoDetect, isSupported)
+            .map { SpeechSpan(normalize(it.text, it.lang, isAdvancedEnabled), it.lang) }
+            .filter { span -> span.text.any { it.isLetterOrDigit() } }
     }
 
     private fun normalizeHindi(text: String): String {

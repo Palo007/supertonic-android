@@ -147,6 +147,11 @@
     <string name="lang_vietnamese">Vietnamese</string>
     <string name="advanced_normalization_label">Advanced Normalization</string>
     <string name="advanced_normalization_desc">Applies English-style rules for numbers, units, etc.</string>
+    <string name="auto_lang_label">Detect Slovak / English</string>
+    <string name="auto_lang_desc">Reads each sentence, or part of a sentence, in the language it is written in.</string>
+    <string name="lexicon_lang_all">All languages</string>
+    <string name="lexicon_language_label">Language</string>
+    <string name="lexicon_save_failed">Could not save the dictionary. The existing file is unreadable and was left untouched.</string>
 
     <!-- Notifications -->
     <string name="notif_synthesizing">Synthesizing…</string>

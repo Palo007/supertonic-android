@@ -260,6 +260,7 @@ class MainActivity : ComponentActivity() {
 
         ebookParser = EbookParser(this)
         LexiconManager.load(this)
+        com.brahmadeo.supertonic.tts.utils.TextNormalizer.ensureSlovakData(this)
         QueueManager.initialize(this)
 
         // Initial setup based on saved language
@@ -753,6 +754,14 @@ class MainActivity : ComponentActivity() {
                             }
                         },
 
+                        isAutoLangEnabled = viewModel.isAutoLangEnabled.value,
+                        onAutoLangEnabledChange = {
+                            viewModel.isAutoLangEnabled.value = it
+                            getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit {
+                                putBoolean(com.brahmadeo.supertonic.tts.utils.TextNormalizer.PREF_AUTO_LANG, it)
+                            }
+                        },
+
                         sibilanceMode = viewModel.sibilanceMode.intValue,
                         onSibilanceModeChange = { mode ->
                             viewModel.sibilanceMode.intValue = mode
@@ -846,6 +855,7 @@ class MainActivity : ComponentActivity() {
         viewModel.currentSpeed.floatValue = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(validatedSpeed)
         viewModel.currentSteps.intValue = prefs.getInt("diffusion_steps", MainViewModel.DEFAULT_STEPS)
         viewModel.isAdvancedNormalizationEnabled.value = prefs.getBoolean("is_advanced_normalization", false)
+        viewModel.isAutoLangEnabled.value = prefs.getBoolean(com.brahmadeo.supertonic.tts.utils.TextNormalizer.PREF_AUTO_LANG, true)
         val sMode = prefs.getInt("sibilance_reduction_mode", 1)
         viewModel.sibilanceMode.intValue = sMode
         SupertonicTTS.sibilanceMode = sMode

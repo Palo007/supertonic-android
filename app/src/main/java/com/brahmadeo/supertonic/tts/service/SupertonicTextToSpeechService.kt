@@ -46,6 +46,7 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         super.onCreate()
         Log.i("SupertonicTTS", "Service created")
         com.brahmadeo.supertonic.tts.utils.LexiconManager.load(this)
+        com.brahmadeo.supertonic.tts.utils.TextNormalizer.ensureSlovakData(this)
         
         initJob = serviceScope.launch(Dispatchers.IO) {
             copyAssets()
@@ -310,7 +311,14 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
         }
         
         try {
-            val sentences = textNormalizer.splitIntoSentences(rawText, requestedLang)
+            val autoLang = com.brahmadeo.supertonic.tts.utils.TextNormalizer.isAutoLangEnabled(this)
+            val sentences = textNormalizer.splitIntoSentences(
+                rawText, com.brahmadeo.supertonic.tts.utils.SpeechPlanner.splitLang(requestedLang, autoLang)
+            )
+            val langSupported: (String) -> Boolean = { l -> AssetManager.isLanguageSupported(modelVersion, l) }
+            val sentenceLangs = com.brahmadeo.supertonic.tts.utils.SpeechPlanner.sentenceLangs(
+                sentences, requestedLang, autoLang, langSupported
+            )
             val requestStart = android.os.SystemClock.elapsedRealtime()
             var firstAudioLogged = false
             fun deliver(data: ByteArray) {
@@ -332,18 +340,26 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
 
                 val isAdvancedEnabled = prefs.getBoolean("is_advanced_normalization", false)
                 val sibilanceMode = prefs.getInt("sibilance_reduction_mode", 1)
-                val normalizedText = textNormalizer.normalize(sentence, requestedLang, isAdvancedEnabled)
+                val spans = textNormalizer.normalizeSpans(
+                    sentence, sentenceLangs.getOrElse(sentenceIndex) { requestedLang }, autoLang, isAdvancedEnabled, langSupported
+                )
+                if (spans.isEmpty()) continue
 
-                // Progressive first chunk: whole-sentence pieces (Rust splitter), each handed to
+                // Mixed-language sentence: one piece per span in its own language. Otherwise the
+                // progressive first chunk: whole-sentence pieces (Rust splitter), each handed to
                 // the framework as soon as it is ready, with the native 0.1 s gap in between.
-                val pieces = if (sentenceIndex == 0 && isProgressiveLang(requestedLang)) {
-                    SupertonicTTS.chunkTextMax(normalizedText, requestedLang, PROGRESSIVE_MAX_LEN)
+                val pieces = if (spans.size > 1) {
+                    spans
+                } else if (sentenceIndex == 0 && isProgressiveLang(spans[0].lang)) {
+                    SupertonicTTS.chunkTextMax(spans[0].text, spans[0].lang, PROGRESSIVE_MAX_LEN)
+                        .map { com.brahmadeo.supertonic.tts.utils.SpeechSpan(it, spans[0].lang) }
                 } else {
-                    listOf(normalizedText)
+                    spans
                 }
-                for ((pieceIndex, piece) in pieces.withIndex()) {
+                for ((pieceIndex, pieceSpan) in pieces.withIndex()) {
                     if (SupertonicTTS.isCancelled()) { success = false; break }
-                    val audioData = SupertonicTTS.generateAudio(piece, requestedLang, stylePath, effectiveSpeed, 0.0f, steps, VOLUME_BOOST_FACTOR, null, sibilanceMode)
+                    val piece = pieceSpan.text
+                    val audioData = SupertonicTTS.generateAudio(piece, pieceSpan.lang, stylePath, effectiveSpeed, 0.0f, steps, VOLUME_BOOST_FACTOR, null, sibilanceMode)
                     if (audioData != null && audioData.isNotEmpty()) {
                         if (pieceIndex > 0) {
                             deliver(ByteArray(((SupertonicTTS.getAudioSampleRate() * 0.1f).toInt()) * 2))

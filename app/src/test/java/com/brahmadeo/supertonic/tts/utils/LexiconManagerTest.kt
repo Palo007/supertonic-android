@@ -103,4 +103,102 @@ class LexiconManagerTest {
             // Expected
         }
     }
+
+    private fun rule(
+        term: String, rep: String, ci: Boolean = true, regex: Boolean = false,
+        lang: String = "", enabled: Boolean = true
+    ) = LexiconItem(term = term, replacement = rep, ignoreCase = ci, isRegex = regex, lang = lang, enabled = enabled)
+
+    private fun run(rules: List<LexiconItem>, text: String, lang: String = "") =
+        LexiconManager.applyRules(rules, text, lang)
+
+    @Test
+    fun testLangFiltering() {
+        val rules = listOf(rule("ahoj", "SK", lang = "sk"), rule("ahoj2", "ALL"), rule("hi", "EN", lang = "en"))
+        assertEquals("SK ALL hi", run(rules, "ahoj ahoj2 hi", "sk-SK"))
+        assertEquals("ahoj ALL EN", run(rules, "ahoj ahoj2 hi", "en_US"))
+        assertEquals("ahoj ALL hi", run(rules, "ahoj ahoj2 hi"))
+    }
+
+    @Test
+    fun testDisabledRowSkipped() {
+        assertEquals("foo", run(listOf(rule("foo", "bar", enabled = false)), "foo"))
+    }
+
+    @Test
+    fun testLongestFirstSinglePass() {
+        val rules = listOf(rule("New", "X"), rule("New York", "NY"))
+        assertEquals("NY and X", run(rules, "New York and New"))
+    }
+
+    @Test
+    fun testNoRescan() {
+        assertEquals("b", run(listOf(rule("a", "b"), rule("b", "c")), "a"))
+    }
+
+    @Test
+    fun testSlovakWordBoundary() {
+        val rules = listOf(rule("čas", "chas"))
+        assertEquals("Mám chas.", run(rules, "Mám čas."))
+        assertEquals("časopis", run(rules, "časopis"))
+        assertEquals("začas", run(rules, "začas"))
+    }
+
+    @Test
+    fun testTermEndingWithDotAndSymbols() {
+        assertEquals("na príklad dnes", run(listOf(rule("napr.", "na príklad")), "napr. dnes"))
+        assertEquals("1 stupeň celzia", run(listOf(rule("°C", "stupeň celzia")), "1 °C"))
+        assertEquals("kapitola", run(listOf(rule("č.", "kapitola")), "č."))
+    }
+
+    @Test
+    fun testCaseSensitivityMixed() {
+        val rules = listOf(rule("Read", "Red", ci = false), rule("cat", "kat", ci = true))
+        assertEquals("Red read kat", run(rules, "Read read CAT"))
+    }
+
+    @Test
+    fun testNfcNormalization() {
+        val decomposed = "c\u030Cas" // c + combining caron
+        assertEquals("chas", run(listOf(rule("čas", "chas")), decomposed))
+    }
+
+    @Test
+    fun testLiteralReplacement() {
+        assertEquals("a\$1b", run(listOf(rule("x", "a\$1b")), "x"))
+    }
+
+    @Test
+    fun testRegexRunsAfterPlain() {
+        val rules = listOf(rule("a+", "<\$0>", regex = true), rule("foo", "aaa"))
+        assertEquals("<aaa>", run(rules, "foo"))
+    }
+
+    @Test
+    fun testOldJsonWithoutLangEnabled() {
+        val items = LexiconManager.parseRulesJson(
+            """[{"id":"1","term":"x","replacement":"y","ignoreCase":false,"isRegex":false}]"""
+        )
+        assertEquals(1, items.size)
+        assertEquals("", items[0].lang)
+        assertTrue(items[0].enabled)
+        assertEquals(false, items[0].ignoreCase)
+    }
+
+    @Test
+    fun testJsonRoundTripKeepsLangAndEnabled() {
+        val json = LexiconManager.toJsonArray(listOf(rule("x", "y", lang = "sk", enabled = false))).toString()
+        val back = LexiconManager.parseRulesJson(json)[0]
+        assertEquals("sk", back.lang)
+        assertEquals(false, back.enabled)
+    }
+
+    @Test
+    fun testImportReadsLangAndEnabled() {
+        val r = LexiconManager.parseImportJson(
+            """[{"term":"a","replacement":"b","lang":"SK-sk","enabled":false}]"""
+        )
+        assertEquals("sk", r.items[0].lang)
+        assertEquals(false, r.items[0].enabled)
+    }
 }

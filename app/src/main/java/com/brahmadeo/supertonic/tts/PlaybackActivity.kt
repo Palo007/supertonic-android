@@ -429,7 +429,11 @@ class PlaybackActivity : ComponentActivity() {
 
     private fun setupList(text: String) {
         val normalizer = TextNormalizer()
-        val sentences = normalizer.splitIntoSentences(text, currentLang)
+        // Must split exactly like PlaybackService, or highlighting drifts from the audio.
+        val splitLang = com.brahmadeo.supertonic.tts.utils.SpeechPlanner.splitLang(
+            currentLang, TextNormalizer.isAutoLangEnabled(this)
+        )
+        val sentences = normalizer.splitIntoSentences(text, splitLang)
         sentencesState.value = sentences
     }
 

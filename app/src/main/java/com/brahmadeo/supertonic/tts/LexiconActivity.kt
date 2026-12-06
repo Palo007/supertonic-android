@@ -73,8 +73,8 @@ class LexiconActivity : ComponentActivity() {
                     LexiconEditDialog(
                         item = editingItem,
                         onDismiss = { showEditDialog = false },
-                        onSave = { term, replacement, ignoreCase, isRegex ->
-                            saveRule(editingItem, term, replacement, ignoreCase, isRegex)
+                        onSave = { term, replacement, ignoreCase, isRegex, lang ->
+                            saveRule(editingItem, term, replacement, ignoreCase, isRegex, lang)
                             showEditDialog = false
                         },
                         onTest = { replacement ->
@@ -98,6 +98,9 @@ class LexiconActivity : ComponentActivity() {
                     },
                     onDeleteClick = { item ->
                         deleteRule(item)
+                    },
+                    onToggleEnabled = { item, enabled ->
+                        toggleEnabled(item, enabled)
                     }
                 )
             }
@@ -108,7 +111,7 @@ class LexiconActivity : ComponentActivity() {
         rulesState.value = LexiconManager.load(this)
     }
 
-    private fun saveRule(existingItem: LexiconItem?, term: String, replacement: String, ignoreCase: Boolean, isRegex: Boolean) {
+    private fun saveRule(existingItem: LexiconItem?, term: String, replacement: String, ignoreCase: Boolean, isRegex: Boolean, lang: String) {
         val currentRules = rulesState.value.toMutableList()
 
         if (existingItem != null) {
@@ -118,7 +121,8 @@ class LexiconActivity : ComponentActivity() {
                     term = term,
                     replacement = replacement,
                     ignoreCase = ignoreCase,
-                    isRegex = isRegex
+                    isRegex = isRegex,
+                    lang = lang
                 )
             }
         } else {
@@ -126,11 +130,23 @@ class LexiconActivity : ComponentActivity() {
                 term = term,
                 replacement = replacement,
                 ignoreCase = ignoreCase,
-                isRegex = isRegex
+                isRegex = isRegex,
+                lang = lang
             ))
         }
 
-        LexiconManager.save(this, currentRules)
+        persist(currentRules)
+    }
+
+    private fun toggleEnabled(item: LexiconItem, enabled: Boolean) {
+        val currentRules = rulesState.value.map { if (it.id == item.id) it.copy(enabled = enabled) else it }
+        persist(currentRules)
+    }
+
+    private fun persist(rules: List<LexiconItem>) {
+        if (!LexiconManager.save(this, rules)) {
+            Toast.makeText(this, getString(R.string.lexicon_save_failed), Toast.LENGTH_LONG).show()
+        }
         LexiconManager.reload(this)
         refreshRules()
     }
@@ -138,9 +154,7 @@ class LexiconActivity : ComponentActivity() {
     private fun deleteRule(item: LexiconItem) {
         val currentRules = rulesState.value.toMutableList()
         currentRules.removeIf { it.id == item.id }
-        LexiconManager.save(this, currentRules)
-        LexiconManager.reload(this)
-        refreshRules()
+        persist(currentRules)
     }
 
     private fun performExport() {
@@ -151,16 +165,7 @@ class LexiconActivity : ComponentActivity() {
         }
 
         try {
-            val jsonArray = JSONArray()
-            for (rule in rules) {
-                val obj = JSONObject()
-                obj.put("id", rule.id)
-                obj.put("term", rule.term)
-                obj.put("replacement", rule.replacement)
-                obj.put("ignoreCase", rule.ignoreCase)
-                obj.put("isRegex", rule.isRegex)
-                jsonArray.put(obj)
-            }
+            val jsonArray = LexiconManager.toJsonArray(rules)
 
             val fileName = "supertonic_lexicon.json"
             val dir = File(cacheDir, "tts_output")
@@ -211,18 +216,21 @@ class LexiconActivity : ComponentActivity() {
             val currentRules = LexiconManager.load(this).toMutableList()
 
             for (imported in importedItems) {
-                val existingIndex = currentRules.indexOfFirst { it.term == imported.term }
+                val existingIndex = currentRules.indexOfFirst { it.term == imported.term && it.lang == imported.lang }
                 if (existingIndex == -1) {
                     currentRules.add(imported)
                     addedCount++
                 } else {
                     val existing = currentRules[existingIndex]
-                    if (existing.replacement != imported.replacement || existing.ignoreCase != imported.ignoreCase || existing.isRegex != imported.isRegex) {
+                    if (existing.replacement != imported.replacement || existing.ignoreCase != imported.ignoreCase || existing.isRegex != imported.isRegex ||
+                        existing.lang != imported.lang || existing.enabled != imported.enabled) {
                         // Replace the item with updated values
                         currentRules[existingIndex] = existing.copy(
                             replacement = imported.replacement,
                             ignoreCase = imported.ignoreCase,
-                            isRegex = imported.isRegex
+                            isRegex = imported.isRegex,
+                            lang = imported.lang,
+                            enabled = imported.enabled
                         )
                         updatedCount++
                     }
@@ -230,9 +238,7 @@ class LexiconActivity : ComponentActivity() {
             }
 
             if (addedCount > 0 || updatedCount > 0) {
-                LexiconManager.save(this, currentRules)
-                LexiconManager.reload(this)
-                refreshRules()
+                persist(currentRules)
 
                 val message = if (skippedCount > 0) {
                     getString(R.string.import_stats_with_skipped_fmt, addedCount, updatedCount, skippedCount)

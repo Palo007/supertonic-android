@@ -13,9 +13,47 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.brahmadeo.supertonic.tts.R
 import com.brahmadeo.supertonic.tts.utils.LexiconItem
+
+/** Language codes offered for a rule; "" means all languages. Codes mirror MainActivity's list. */
+private val lexiconLanguages: List<Pair<String, Int>> = listOf(
+    "" to R.string.lexicon_lang_all,
+    "sk" to R.string.lang_slovak,
+    "en" to R.string.lang_english,
+    "cs" to R.string.lang_czech,
+    "de" to R.string.lang_german,
+    "fr" to R.string.lang_french,
+    "pt" to R.string.lang_portuguese,
+    "es" to R.string.lang_spanish,
+    "ko" to R.string.lang_korean,
+    "ja" to R.string.lang_japanese,
+    "ar" to R.string.lang_arabic,
+    "bg" to R.string.lang_bulgarian,
+    "da" to R.string.lang_danish,
+    "el" to R.string.lang_greek,
+    "et" to R.string.lang_estonian,
+    "fi" to R.string.lang_finnish,
+    "hi" to R.string.lang_hindi,
+    "hr" to R.string.lang_croatian,
+    "hu" to R.string.lang_hungarian,
+    "id" to R.string.lang_indonesian,
+    "it" to R.string.lang_italian,
+    "lt" to R.string.lang_lithuanian,
+    "lv" to R.string.lang_latvian,
+    "nl" to R.string.lang_dutch,
+    "pl" to R.string.lang_polish,
+    "ro" to R.string.lang_romanian,
+    "ru" to R.string.lang_russian,
+    "sl" to R.string.lang_slovenian,
+    "sv" to R.string.lang_swedish,
+    "tr" to R.string.lang_turkish,
+    "uk" to R.string.lang_ukrainian,
+    "vi" to R.string.lang_vietnamese
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -26,7 +64,8 @@ fun LexiconScreen(
     onExportClick: () -> Unit,
     onAddClick: () -> Unit,
     onEditClick: (LexiconItem) -> Unit,
-    onDeleteClick: (LexiconItem) -> Unit
+    onDeleteClick: (LexiconItem) -> Unit,
+    onToggleEnabled: (LexiconItem, Boolean) -> Unit = { _, _ -> }
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
@@ -111,7 +150,8 @@ fun LexiconScreen(
                     LexiconItemRow(
                         item = rule,
                         onEdit = { onEditClick(rule) },
-                        onDelete = { onDeleteClick(rule) }
+                        onDelete = { onDeleteClick(rule) },
+                        onToggleEnabled = { onToggleEnabled(rule, it) }
                     )
                 }
             }
@@ -132,7 +172,9 @@ fun LexiconScreen(
                         text = "• term (or word): The word or pattern to replace.\n" +
                                "• replacement (or pronunciation / ipa): The text substitution.\n" +
                                "• ignoreCase (optional, default: true): Case sensitivity.\n" +
-                               "• isRegex (optional, default: false): Treat term as regex.\n\n" +
+                               "• isRegex (optional, default: false): Treat term as regex.\n" +
+                               "• lang (optional, default: all): Language code such as sk or en.\n" +
+                               "• enabled (optional, default: true): Turn the rule on or off.\n\n" +
                                "Note: replacement is literal text substituted before synthesis, not phonetic notation.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Normal
@@ -178,7 +220,8 @@ fun LexiconScreen(
 fun LexiconItemRow(
     item: LexiconItem,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit = {}
 ) {
     Card(
         colors = CardDefaults.cardColors(
@@ -214,6 +257,13 @@ fun LexiconItemRow(
                             color = MaterialTheme.colorScheme.tertiary
                         )
                     }
+                    if (item.lang.isNotEmpty()) {
+                        Text(
+                            text = item.lang,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                     if (!item.ignoreCase) {
                         Text(
                             text = "Case sensitive",
@@ -223,6 +273,10 @@ fun LexiconItemRow(
                     }
                 }
             }
+            Switch(
+                checked = item.enabled,
+                onCheckedChange = onToggleEnabled
+            )
             IconButton(onClick = onDelete) {
                 Icon(
                     Icons.Default.Delete,
@@ -238,13 +292,15 @@ fun LexiconItemRow(
 fun LexiconEditDialog(
     item: LexiconItem?,
     onDismiss: () -> Unit,
-    onSave: (String, String, Boolean, Boolean) -> Unit,
+    onSave: (String, String, Boolean, Boolean, String) -> Unit,
     onTest: (String) -> Unit
 ) {
     var term by remember { mutableStateOf(item?.term ?: "") }
     var replacement by remember { mutableStateOf(item?.replacement ?: "") }
     var ignoreCase by remember { mutableStateOf(item?.ignoreCase ?: true) }
     var isRegex by remember { mutableStateOf(item?.isRegex ?: false) }
+    var lang by remember { mutableStateOf(item?.lang ?: "") }
+    var langMenuOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -294,6 +350,36 @@ fun LexiconEditDialog(
                         onCheckedChange = { isRegex = it }
                     )
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.lexicon_language_label),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Box {
+                        OutlinedButton(onClick = { langMenuOpen = true }) {
+                            val labelRes = lexiconLanguages.firstOrNull { it.first == lang }?.second
+                            Text(if (labelRes != null) stringResource(labelRes) else lang)
+                        }
+                        DropdownMenu(
+                            expanded = langMenuOpen,
+                            onDismissRequest = { langMenuOpen = false }
+                        ) {
+                            lexiconLanguages.forEach { (code, labelRes) ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(labelRes)) },
+                                    onClick = {
+                                        lang = code
+                                        langMenuOpen = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 if (error != null) {
                     Text(
                         text = error!!,
@@ -309,7 +395,7 @@ fun LexiconEditDialog(
                     if (term.isBlank()) {
                         error = "Term cannot be empty"
                     } else {
-                        onSave(term.trim(), replacement.trim(), ignoreCase, isRegex)
+                        onSave(term.trim(), replacement.trim(), ignoreCase, isRegex, lang)
                     }
                 }
             ) {
