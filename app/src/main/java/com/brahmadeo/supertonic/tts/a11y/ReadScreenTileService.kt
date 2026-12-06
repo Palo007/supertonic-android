@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.SystemClock
 import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
@@ -32,31 +31,18 @@ class ReadScreenTileService : TileService() {
     private fun handleClick() {
         val svc = ScreenReaderService.instance
         when {
-            svc != null -> svc.onTileClick()
-            A11yEnabler.enable(this) -> {
-                // The service connects in a moment and starts the selection itself.
-                ScreenReaderService.startRequestedAt = SystemClock.elapsedRealtime()
-                collapseShade()
-            }
-            else -> openAccessibilitySettings()
+            svc?.isReading == true -> svc.onTileClick() // stop
+            svc != null || A11yEnabler.canEnable(this) ->
+                // Launching through the system collapses the shade / Control Center reliably;
+                // ReadScreenActivity then starts the selection (and turns the service on if needed).
+                startAndCollapse(Intent(this, ReadScreenActivity::class.java))
+            else -> startAndCollapse(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         updateTile()
     }
 
-    /** Before API 31 a broadcast closes the shade; later the service dismisses it itself. */
-    private fun collapseShade() {
-        if (Build.VERSION.SDK_INT < 31) {
-            try {
-                @Suppress("DEPRECATION")
-                sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
-            } catch (_: Exception) { }
-        }
-        // On 31+ the freshly connected service dismisses the shade before showing the selection.
-    }
-
-    private fun openAccessibilitySettings() {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    private fun startAndCollapse(target: Intent) {
+        val intent = target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startActivityAndCollapse(

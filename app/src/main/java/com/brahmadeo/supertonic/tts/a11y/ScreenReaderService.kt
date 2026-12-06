@@ -150,8 +150,35 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
     // ----- actions
 
-    private fun startSelection() {
-        overlay?.showSelection()
+    /** Shows the selection layer once the notification shade / Control Center has closed. */
+    private fun startSelection(waitedMs: Long = 0L) {
+        val ov = overlay ?: return
+        if (ov.isSelecting || isReading) return
+        if (waitedMs < SHADE_MAX_WAIT_MS && shadeVisible()) {
+            if (waitedMs == 0L) dismissShade()
+            handler.postDelayed({ startSelection(waitedMs + SHADE_POLL_MS) }, SHADE_POLL_MS)
+            return
+        }
+        ov.showSelection()
+    }
+
+    /**
+     * A system UI window (notification shade, HyperOS Control Center) covers most of the screen.
+     * The status and navigation bars are small, so they don't count.
+     */
+    private fun shadeVisible(): Boolean = try {
+        val screenH = resources.displayMetrics.heightPixels
+        val r = android.graphics.Rect()
+        windows.any { w ->
+            if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+            w.getBoundsInScreen(r)
+            if (r.height() < screenH / 2) return@any false
+            val pkg = w.root?.packageName?.toString().orEmpty()
+            pkg.isEmpty() || pkg.contains("systemui", ignoreCase = true)
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "shade check failed", e)
+        false
     }
 
     private fun readWholeScreen() {
@@ -200,6 +227,9 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         private const val HIDE_DELAY_MS = 150L
         /** Lets the notification shade finish collapsing before the selection layer appears. */
         private const val SHADE_DELAY_MS = 350L
+        private const val SHADE_POLL_MS = 100L
+        /** Never wait longer than this for the shade; show the selection anyway. */
+        private const val SHADE_MAX_WAIT_MS = 2_000L
         private const val START_REQUEST_TTL_MS = 10_000L
 
         /** The running service, if enabled (same process as the tile). Main thread only. */
