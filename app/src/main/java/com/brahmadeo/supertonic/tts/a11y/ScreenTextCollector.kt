@@ -68,9 +68,17 @@ object ScreenTextCollector {
         if (depth > MAX_DEPTH || counter[0] >= MAX_NODES) return
         val id = counter[0]++
         if (ownPackage != null && ownPackage == node.packageName?.toString()) return
-        if (!node.isVisibleToUser) return
+        val visible = node.isVisibleToUser
+        if (!visible) {
+            // Off-screen content: skip it. But Chromium (Brave, Chrome) can report its web root as
+            // invisible with zero height while the page inside is on screen, so look inside
+            // degenerate containers; their children are checked one by one.
+            val b = Rect()
+            node.getBoundsInScreen(b)
+            if (!b.isEmpty || node.childCount == 0) return
+        }
 
-        if (!node.isPassword) {
+        if (visible && !node.isPassword) {
             val childCount = node.childCount
             var text = node.text?.toString()
             if (text.isNullOrBlank() && childCount == 0) {
