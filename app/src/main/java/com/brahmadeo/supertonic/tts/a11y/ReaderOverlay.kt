@@ -291,57 +291,64 @@ class ReaderOverlay(
         private var curY = 0f
         private var dragging = false
 
+        // One compact pill at the bottom, so the whole page above stays free to tap or drag over.
+        private val card = buildCard()
+        private val cardParams = LayoutParams(
+            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        ).apply { bottomMargin = dp(56) }
+
         init {
             setWillNotDraw(false)
             setBackgroundColor(0x22000000)
-            addView(buildCard(), LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP
-            ).apply {
-                topMargin = dp(48)
-                leftMargin = dp(16)
-                rightMargin = dp(16)
-            })
+            addView(card, cardParams)
+            // The layer spans the whole screen, nav bar included: keep the pill just above it.
+            setOnApplyWindowInsetsListener { _, insets ->
+                val nav = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+                } else {
+                    @Suppress("DEPRECATION") insets.systemWindowInsetBottom
+                }
+                cardParams.bottomMargin = nav + dp(8)
+                card.layoutParams = cardParams
+                insets
+            }
         }
 
         private fun buildCard(): View {
             val card = LinearLayout(service).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 isClickable = true // swallow touches so they never reach the layer
-                setPadding(dp(16), dp(12), dp(16), dp(8))
+                setPadding(dp(14), 0, dp(2), 0)
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat()
+                    cornerRadius = dp(20).toFloat()
                     setColor(0xE6303030.toInt())
                 }
             }
             card.addView(TextView(service).apply {
                 text = service.getString(R.string.screen_reader_hint)
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(0xCCFFFFFF.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                maxLines = 1
             })
-            val row = LinearLayout(service).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END
-            }
-            row.addView(textButton(service.getString(R.string.screen_reader_whole_screen)) {
+            card.addView(textButton(service.getString(R.string.screen_reader_whole_screen)) {
                 callbacks.onWholeScreen()
             })
-            row.addView(textButton(service.getString(R.string.screen_reader_cancel)) {
-                hideSelection()
+            card.addView(textButton("\u2715") { hideSelection() }.apply {
+                contentDescription = service.getString(R.string.screen_reader_cancel)
             })
-            card.addView(row, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(4) })
             return card
         }
 
         private fun textButton(label: String, onClick: () -> Unit) = TextView(service).apply {
             text = label
             setTextColor(0xFF90CAF9.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             isAllCaps = false
             gravity = Gravity.CENTER
-            minHeight = dp(48)
-            setPadding(dp(12), 0, dp(12), 0)
+            minHeight = dp(40)
+            minWidth = dp(40)
+            setPadding(dp(10), 0, dp(10), 0)
             isClickable = true
             setOnClickListener { onClick() }
         }
