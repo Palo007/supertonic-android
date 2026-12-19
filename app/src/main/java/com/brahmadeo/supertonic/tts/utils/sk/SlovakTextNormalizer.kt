@@ -165,8 +165,8 @@ object SlovakTextNormalizer {
     private val SPOKEN_DATE_RE =
         re("(?<!\\d)(\\d{1,2})\\.[$SPACES]+(\\d{1,2})\\.(?:[$SPACES]+(\\d{4})(?!\\d))?")
     private val TIME_RE = re("(?<!\\d)(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?!\\d)")
-    private val THOUSANDS_SPACE_RE = re("(?<!\\d)(\\d{1,3})((?:[$SPACES]\\d{3})+)(?!\\d)")
-    private val THOUSANDS_DOT_RE = re("(?<!\\d)(\\d{1,3})((?:\\.\\d{3})+)(?!\\d)")
+    private val THOUSANDS_SPACE_RE = re("(?<!\\d)(?<!\\d[$SPACES])([1-9]\\d{0,2})((?:[$SPACES]\\d{3})+)(?!\\d)")
+    private val THOUSANDS_DOT_RE = re("(?<!\\d)(?<!\\d\\.)(\\d{1,3})((?:\\.\\d{3})+)(?!\\d)(?!\\.\\d)")
     private val SYMBOL_BEFORE_RE = re("([$SYMBOLS])\\s?($AMOUNT)")
     private val SYMBOL_AFTER_RE = re("($AMOUNT)[$SPACES]?([$SYMBOLS])")
     private val KC_AFTER_RE = re("($AMOUNT)[$SPACES]?Kč")
@@ -174,6 +174,8 @@ object SlovakTextNormalizer {
     private val CODE_BEFORE_RE = re("\\b(EUR|USD|GBP|CZK)[$SPACES]?($AMOUNT)")
     private val PERCENT_RE = re("($AMOUNT)[$SPACES]?%")
     private val MAGNITUDE_RE = re("($AMOUNT)[$SPACES]?(mil|mld)\\.", ignoreCase = true)
+    // Uppercase M only (lowercase m = meters); glued or one space, not followed by a word char.
+    private val MAGNITUDE_M_RE = re("(?<!\\w)($AMOUNT)[$SPACES]?M(?!\\w)(?!\\.[$SPACES]+\\p{Lu})")
     private val SK_DECIMAL_RE = re("(?<!\\d)(\\d+),(\\d+)(?!\\d)")
     private val SPACE_RUN_RE = re("[$SPACES\\t]{2,}")
     private val CENTS_RE = re("(\\d+)[.,](\\d{2})")
@@ -354,7 +356,15 @@ object SlovakTextNormalizer {
         "${spellAmount(amount, 'n')} ${skForm(amount, SK_PERCENT)}"
     }
 
-    private fun magnitude(text: String): String = MAGNITUDE_RE.sub(text) { m ->
+    private fun magnitude(text0: String): String {
+        val text = MAGNITUDE_M_RE.sub(text0) { m ->
+            val amount = m.group(1)
+            "${spellAmount(amount, 'm')} ${skForm(amount, SK_MAGNITUDE.getValue("mil"))}"
+        }
+        return magnitudeDotted(text)
+    }
+
+    private fun magnitudeDotted(text: String): String = MAGNITUDE_RE.sub(text) { m ->
         val amount = m.group(1)
         val key = m.group(2).lowercase()
         val word = skForm(amount, SK_MAGNITUDE.getValue(key))
@@ -392,9 +402,9 @@ object SlovakTextNormalizer {
             val before = if (i > 0) text[i - 1] else null
             val after = if (j < text.length) text[j] else null
             val glued =
-                (before != null && before.isLetterOrDigit()) ||
+                (before != null && (before.isLetterOrDigit() || before == '_')) ||
                     (before != null && before in JOINERS && i >= 2 && text[i - 2].isDigit()) ||
-                    (after != null && after.isLetterOrDigit()) ||
+                    (after != null && (after.isLetterOrDigit() || after == '_')) ||
                     (after != null && after in JOINERS && j + 1 < text.length && text[j + 1].isDigit())
             if (glued || isOrdinal(text, j)) continue
             out.append(text, last, i)

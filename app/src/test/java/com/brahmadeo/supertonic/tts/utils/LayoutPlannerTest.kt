@@ -11,6 +11,8 @@ import org.junit.Test
 class LayoutPlannerTest {
     private val a = LayoutPlanner::annotate
 
+    @Test fun fenceLinesNeverJoined() =
+        assertEquals("Text\n~~~js\nlet x\n~~~\nafter", a("Text\n~~~js\nlet x\n~~~\nafter"))
     @Test fun headingGetsTwoBlankLines() = assertEquals("# Title\n\n\nBody", a("# Title\nBody"))
     @Test fun headingBlankLinesNotDoubled() = assertEquals("# Title\n\n\nBody", a("# Title\n\n\n\nBody"))
     @Test fun setextHeadingFound() = assertEquals("Title\n=====\n\n\nBody", a("Title\n=====\nBody"))

@@ -66,8 +66,16 @@ object LayoutPlanner {
         return ends
     }
 
+    private fun isFence(s: String): Boolean {
+        val t = s.trimStart { isSpace(it) }
+        return t.startsWith("```") || t.startsWith("~~~")
+    }
+
     private fun isWrappedTail(prev: String, line: String): Boolean {
         if (isBlank(prev) || isBlank(line)) return false
+        // A fence line must stay on its own line, or the markdown filter (which runs after this)
+        // can no longer find the block: "~~~\nafter" would become "~~~ after".
+        if (isFence(prev) || isFence(line)) return false
         if (LIST_RE.containsMatchIn(line) || QUOTE_RE.containsMatchIn(line)) return false
         if (ATX_RE.containsMatchIn(line) || SETEXT_RE.matches(line)) return false
         if (ENDS_UNIT.containsMatchIn(prev)) return false

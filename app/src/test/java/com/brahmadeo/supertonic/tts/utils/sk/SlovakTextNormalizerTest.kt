@@ -256,4 +256,49 @@ class SlovakTextNormalizerTest {
     @Test fun space_runs_collapse_but_newlines_stay() {
         assertEquals("a b\nc", sk("a   b\nc"))
     }
+
+    // --- number tokens inside larger tokens ---
+    @Test fun ip_and_version_dots_not_joined() {
+        assertEquals("IP 192.168.1.1", sk("IP 192.168.1.1"))
+        assertEquals("v 1.234.5", sk("v 1.234.5"))
+        assertEquals("1.2.3", sk("1.2.3"))
+    }
+
+    @Test fun phone_groups_not_joined() {
+        val out = sk("tel. 0905 123 456")
+        assertTrue(out, !out.contains("tisíc"))
+        assertTrue(out, out.startsWith("telefón nula deväť nula päť") || out.contains("nula deväť nula päť"))
+    }
+
+    @Test fun underscore_counts_as_glued() {
+        assertEquals("x86_64", sk("x86_64"))
+        assertEquals("a_5", sk("a_5"))
+        assertEquals("5_b", sk("5_b"))
+    }
+
+    @Test fun uppercase_M_is_million() {
+        assertEquals("Firma získala päť miliónov eur", sk("Firma získala 5M eur"))
+        assertEquals("Firma získala dva milióny eur", sk("Firma získala 2 M eur"))
+        assertEquals(sk("2,5 mil. eur"), sk("2,5M eur"))
+        assertEquals(false, sk("V roku 1985 M. Novák napísal").contains("milión"))
+        assertEquals("desať m", sk("10 m"))
+        assertEquals("5M2", sk("5M2"))
+    }
+
+    @Test fun mil_without_dot_unchanged() {
+        val a = "5 mld eur"
+        val b = "5 mil eur"
+        assertEquals(sk(a), sk(a))
+        assertTrue(sk(a), !sk(a).contains("miliard"))
+        assertTrue(sk(b), !sk(b).contains("milión"))
+    }
+
+    @Test fun real_thousands_and_dates_still_work() {
+        assertEquals(sk("1 234 567"), sk("1.234.567"))
+        assertTrue(sk("1.234.567"), sk("1.234.567").contains("milión"))
+        assertTrue(sk("Stálo 1.234."), sk("Stálo 1.234.").contains("tisíc"))
+        assertEquals(sk("4. 9. 2026"), sk("4. 9. 2026"))
+        assertTrue(sk("4. 9. 2026"), sk("4. 9. 2026").contains("septembra"))
+        assertTrue(sk("4.9.2026"), sk("4.9.2026").contains("septembra"))
+    }
 }

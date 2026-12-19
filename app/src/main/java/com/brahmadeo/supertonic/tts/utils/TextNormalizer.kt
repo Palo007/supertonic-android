@@ -17,7 +17,6 @@ class TextNormalizer {
         private val SMUSHED_SENTENCE_PATTERN = Pattern.compile("([a-z])\\.([A-Z])")
         private val SMUSHED_WORD_PATTERN_1 = Pattern.compile("([a-z])([A-Z])")
         private val SMUSHED_WORD_PATTERN_2 = Pattern.compile("([A-Z])([A-Z][a-z])")
-        private val LETTER_NUMBER_PATTERN = Pattern.compile("([a-zA-Z])(\\d)")
         private val NUMBER_PATTERN = Pattern.compile("\\b(\\d+(?:\\.\\d+)?)\\b")
         
         // Hindi specific patterns
@@ -58,129 +57,13 @@ class TextNormalizer {
             "( ${m.group(1)} )"
         }
 
-        // RANGE NORMALIZATION (e.g. 10-15 years -> 10 to 15 years)
-        // Matches digits separated by hyphen (-), en dash (–), or em dash (—)
-        addLambda("\\b(\\d+)\\s*[-–—]\\s*(\\d+)\\b") { m ->
-            "${m.group(1)} to ${m.group(2)}"
-        }
-
         // EM DASH NORMALIZATION (Priority: High)
         // Replace em dashes with comma to prevent hard pauses/sentence splitting
         addStr("\\s*[—]\\s*", ", ")
 
-        // EMERGENCY NUMBERS (Priority: Highest)
-        addStr("\\b911\\b", "nine one one")
-        addLambda("\\b(999|112|000)\\b") { m -> 
-            val num = m.group(1) ?: ""
-            num.toCharArray().joinToString(" ") 
-        }
-
-        // MEASUREMENTS
-        addLambda("\\b(\\d+(?:\\.\\d+)?)\\s*m\\b(?=[^a-zA-Z]|$)") { m ->
-            val amount = m.group(1) ?: ""
-            val valStr = if (amount.contains(".")) amount.replace(".", " point ") else amount
-            if (amount == "1") "1 meter" else "$valStr meters"
-        }
-
-        addLambda("\\b(\\d+(?:\\.\\d+)?)(km|mi)\\b") { m ->
-            val amount = m.group(1) ?: ""
-            val unit = m.group(2)?.lowercase() ?: ""
-            val valStr = if (amount.contains(".")) amount.replace(".", " point ") else amount
-            val fullUnit = if (unit == "km") "kilometers" else "miles"
-            "$valStr $fullUnit"
-        }
-
-        addLambda("\\b(\\d+(?:\\.\\d+)?)(kph|mph|kmh|km/h|m/s)\\b") { m ->
-            val amount = m.group(1) ?: ""
-            val unit = m.group(2)?.lowercase() ?: ""
-            val valStr = if (amount.contains(".")) amount.replace(".", " point ") else amount
-            val fullUnit = when (unit) {
-                "kph", "kmh", "km/h" -> "kilometers per hour"
-                "mph" -> "miles per hour"
-                "m/s" -> "meters per second"
-                else -> unit
-            }
-            "$valStr $fullUnit"
-        }
-
-        addLambda("\\b(\\d+(?:\\.\\d+)?)(kg|g|lb|lbs)\\b") { m ->
-            val amount = m.group(1) ?: ""
-            val unit = m.group(2)?.lowercase() ?: ""
-            val valStr = if (amount.contains(".")) amount.replace(".", " point ") else amount
-            val fullUnit = when (unit) {
-                "kg" -> "kilograms"
-                "g" -> "grams"
-                "lb", "lbs" -> "pounds"
-                else -> unit
-            }
-            if (amount == "1") "1 ${fullUnit.trimEnd('s')}" else "$valStr $fullUnit"
-        }
-
-        addLambda("\\b(\\d+(?:\\.\\d+)?)h\\b") { m ->
-            val amount = m.group(1) ?: ""
-            val valStr = if (amount.contains(".")) amount.replace(".", " point ") else amount
-            if (amount == "1") "1 hour" else "$valStr hours"
-        }
-
-        // LARGE NUMBERS (Non-currency)
-        addLambda("\\b(\\d+(?:\\.\\d+)?)\\s*(?:M|mn)\\b") { m ->
-            val amount = m.group(1) ?: ""
-            val valStr = if (amount.contains(".")) amount.replace(".", " point ") else amount
-            "$valStr million"
-        }
-
-        addLambda("\\b(\\d+(?:\\.\\d+)?)\\s*(?:B|bn)\\b") { m ->
-            val amount = m.group(1) ?: ""
-            val valStr = if (amount.contains(".")) amount.replace(".", " point ") else amount
-            "$valStr billion"
-        }
-
-        addLambda("\\b(\\d+(?:\\.\\d+)?)tn\\b") { m ->
-            val amount = m.group(1) ?: ""
-            val valStr = if (amount.contains(".")) amount.replace(".", " point ") else amount
-            "$valStr trillion"
-        }
-
-        // PERCENTAGES
-        addLambda("\\b(\\d+(?:\\.\\d+)?)%") { m ->
-            val amount = m.group(1) ?: ""
-            val valStr = if (amount.contains(".")) amount.replace(".", " point ") else amount
-            "$valStr percent"
-        }
-
-        // ORDINALS
-        addLambda("\\b(\\d+)(st|nd|rd|th)\\b") { m ->
-            val num = m.group(1)?.toIntOrNull() ?: 0
-            numberToOrdinal(num)
-        }
-
-        // YEARS
-        // Rule: 2000-2009 (Priority over general split)
-        addLambda("\\b200(\\d)\\b") { m ->
-            val digit = m.group(1) ?: "0"
-            if (digit == "0") "two thousand" else "two thousand $digit"
-        }
-
-        // Rule: 1500-1909
-        addLambda("\\b(1[5-9])0(\\d)\\b") { m ->
-            val century = m.group(1)?.toLongOrNull() ?: 19L
-            val centuryStr = NumberUtils.convert(century)
-            val digit = m.group(2) ?: "0"
-            if (digit == "0") "$centuryStr hundred" else "$centuryStr oh $digit"
-        }
-
-        // YEARS (Split 4 digit years starting with 15-20)
-        addLambda("\\b(1[5-9]|20)(\\d{2})\\b(?!s)") { m ->
-            "${m.group(1)} ${m.group(2)}"
-        }
-
-        // CENTURIES (e.g. 1800s -> eighteen hundreds)
-        addLambda("\\b(1[5-9])00s\\b") { m ->
-            val century = m.group(1)?.toLongOrNull() ?: 19L
-            val centuryStr = NumberUtils.convert(century)
-            "$centuryStr hundreds"
-        }
-        addStr("\\b2000s\\b", "two thousands")
+        // Numbers, units, magnitudes, dates, times, versions, ranges, ordinals and years are
+        // read by EnglishNumberReader, which classifies the whole token first (case-sensitive:
+        // 5M is million, 5 m is meters). It runs before these rules, in normalize().
 
         // TITLES
         addLambda("\\b(Prof|Dr|Mr|Mrs|Ms)\\.\\s+") { m ->
@@ -208,38 +91,6 @@ class TextNormalizer {
         return rulesList
     }
 
-    private fun numberToOrdinal(num: Int): String {
-        val ordinals = mapOf(
-            1 to "first", 2 to "second", 3 to "third", 4 to "fourth", 5 to "fifth",
-            6 to "sixth", 7 to "seventh", 8 to "eighth", 9 to "ninth", 10 to "tenth",
-            11 to "eleventh", 12 to "twelfth", 13 to "thirteenth", 14 to "fourteenth",
-            15 to "fifteenth", 16 to "sixteenth", 17 to "seventeenth", 18 to "eighteenth",
-            19 to "nineteenth", 20 to "twentieth"
-        )
-        
-        if (ordinals.containsKey(num)) return ordinals[num]!!
-        
-        val tens = arrayOf("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
-        val ones = arrayOf("", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
-        
-        if (num < 100) {
-            val tenDigit = num / 10
-            val oneDigit = num % 10
-            if (oneDigit == 0) return "${tens[tenDigit]}th"
-            return "${tens[tenDigit]} ${ones[oneDigit]}"
-        }
-        
-        val lastTwo = num % 100
-        if (lastTwo in 11..13) return "${num}th"
-        
-        val lastDigit = num % 10
-        return when (lastDigit) {
-            1 -> "${num}st"
-            2 -> "${num}nd"
-            3 -> "${num}rd"
-            else -> "${num}th"
-        }
-    }
         private val currencyNormalizer = CurrencyNormalizer()
 
         const val PREF_AUTO_LANG = "auto_lang_detect"
@@ -280,13 +131,24 @@ class TextNormalizer {
         }
     }
 
-    fun normalize(text: String, lang: String = "en", isAdvancedEnabled: Boolean = false): String {
+    /**
+     * [alreadyClean]: the text is a piece of [splitWithPauses] output, which has run the markdown /
+     * code filter on the whole document already. A second pass is not idempotent (escaped pipes "a \| b"
+     * would become a table row, "&amp;lt;" would be decoded twice), so it is skipped.
+     */
+    fun normalize(
+        text: String,
+        lang: String = "en",
+        isAdvancedEnabled: Boolean = false,
+        alreadyClean: Boolean = false
+    ): String {
         val lowerLang = lang.lowercase()
         
         val baseLang = lowerLang.substringBefore('-').substringBefore('_')
 
         // Remove soft hyphens (\u00AD) globally, then drop web/chat noise (URLs, markdown, citations)
-        val preprocessed = TextPreprocessor.preprocess(text.replace("\u00AD", ""))
+        val noSoftHyphens = text.replace("\u00AD", "")
+        val preprocessed = if (alreadyClean) noSoftHyphens else TextPreprocessor.preprocess(noSoftHyphens)
         if (preprocessed.isBlank()) return ""
 
         // Slovak has its own chain: numbers -> caps -> user Lexicon -> pronunciation respelling
@@ -327,29 +189,32 @@ class TextNormalizer {
         // Clean up negative signs: "-5" -> "minus 5"
         val negativeNormalizedText = NEGATIVE_SIGN_PATTERN.matcher(processedText).replaceAll("minus ")
 
+        // Step 1: Currency ("$5M" -> "5 million dollars"); digits are still digits here
+        val currencyText = currencyNormalizer.normalize(negativeNormalizedText)
+
+        // Step 2: every digit-bearing token, classified whole and case-sensitively
+        // (5M million, 5 m meters, 1.2.3 version, 2026-09-04 date, x86_64 identifier...).
+        // Runs before the smushed-word splits below, which would cut "kB"/"MHz"/"x86" apart.
+        val spokenNumbers = EnglishNumberReader.normalize(currencyText)
+
         // Normalize names like McDonald, MacDonald, FitzGerald to Mcdonald, Macdonald, Fitzgerald
         // to prevent them from being split by SMUSHED_WORD_PATTERN_1 and to ensure correct pronunciation.
-        val preparedText = NAME_PREFIX_REGEX.replace(negativeNormalizedText) { matchResult ->
+        val preparedText = NAME_PREFIX_REGEX.replace(spokenNumbers) { matchResult ->
             matchResult.groupValues[1] + matchResult.groupValues[2][0].lowercaseChar()
         }
 
-        // Step 0: Fix smushed text from webpage layouts
+        // Step 3: Fix smushed text from webpage layouts
         // Fix smushed sentences: lowercase char, period, uppercase char (reserved.Reuse)
         var fixedText = SMUSHED_SENTENCE_PATTERN.matcher(preparedText).replaceAll("$1. $2")
-        
+
         // Fix smushed words: lowercase char, uppercase char (economyIMF)
         fixedText = SMUSHED_WORD_PATTERN_1.matcher(fixedText).replaceAll("$1 $2")
-        
+
         // Fix smushed words: Uppercase followed by Uppercase+Lowercase (FTNews)
         fixedText = SMUSHED_WORD_PATTERN_2.matcher(fixedText).replaceAll("$1 $2")
 
-        // Fix letter-number merges (Published8 -> Published 8)
-        fixedText = LETTER_NUMBER_PATTERN.matcher(fixedText).replaceAll("$1 $2")
-
-        // Step 1: Currency
-        var normalized = currencyNormalizer.normalize(fixedText)
-        
-        // Step 2: Other rules
+        // Step 4: Other rules (quotes, parentheses, dashes, titles, abbreviations)
+        var normalized = fixedText
         for (rule in rules) {
             val matcher = rule.pattern.matcher(normalized)
             val sb = StringBuffer()
@@ -360,28 +225,6 @@ class TextNormalizer {
             matcher.appendTail(sb)
             normalized = sb.toString()
         }
-
-        // Step 3: Convert remaining numbers to words (CRITICAL for C++ Engine)
-        // Matches integers and decimals (e.g. "300000" -> "three hundred thousand")
-        val matcher = NUMBER_PATTERN.matcher(normalized)
-        val sb = StringBuffer()
-        while (matcher.find()) {
-            val numStr = matcher.group(1) ?: ""
-            try {
-                val replacement = if (numStr.contains(".")) {
-                    NumberUtils.convertDouble(numStr.toDouble())
-                } else {
-                    NumberUtils.convert(numStr.toLong())
-                }
-                matcher.appendReplacement(sb, replacement)
-            } catch (_: Exception) {
-                // If number is too large for Long, keep it as digits (or implement BigInt logic if needed)
-                // For TTS, massive numbers usually read digit-by-digit anyway
-                matcher.appendReplacement(sb, numStr)
-            }
-        }
-        matcher.appendTail(sb)
-        normalized = sb.toString()
 
         return normalized
     }
@@ -395,13 +238,18 @@ class TextNormalizer {
     /**
      * Splits block by block (see [LayoutPlanner]) so a heading, a list item or a paragraph never
      * runs into the next one, and gives the last item of each block the pause its layout asks for:
-     * sentence x1.0, line break x1.6, blank line x2.5, heading x3.5. Every caller (playback,
+     * sentence x1.0, line break x1.6, blank line x2.5, heading x3.5. Markdown, code fences, diffs,
+     * tables and URLs are removed from the whole text first (see [TextPreprocessor]). Every caller (playback,
      * display, export, system TTS) must use this so sentence indices line up.
      */
     fun splitWithPauses(text: String, lang: String = "en"): SentencePlan {
         val sentences = ArrayList<String>()
         val pauses = ArrayList<Float>()
-        for ((block, newlines) in LayoutPlanner.plan(text)) {
+        // Same order as the Windows reader: layout first (it must still see the "#" marks), then
+        // the markdown/code filter on the WHOLE text, so a fenced block, a diff or a table is
+        // dropped as one unit instead of line by line after splitting.
+        val cleaned = TextPreprocessor.preprocess(LayoutPlanner.annotate(text.replace("\u00AD", "")))
+        for ((block, newlines) in LayoutPlanner.blocks(cleaned)) {
             val chunks = SupertonicTTS.chunkText(block, lang).filter { c -> c.any { it.isLetterOrDigit() } }
             if (chunks.isEmpty()) continue
             for (c in chunks) {
@@ -411,7 +259,10 @@ class TextNormalizer {
             pauses[pauses.size - 1] = LayoutPlanner.pauseFor(newlines)
         }
         if (sentences.isEmpty()) {
-            val whole = SupertonicTTS.chunkText(text, lang)
+            // Only code / markup: nothing to say. Every caller handles an empty plan (the loops
+            // simply do not run), and falling back to the raw text would read the code aloud.
+            if (cleaned.isBlank()) return SentencePlan(emptyList(), emptyList())
+            val whole = SupertonicTTS.chunkText(cleaned, lang)
             return SentencePlan(whole, whole.map { LayoutPlanner.PAUSE_SENTENCE })
         }
         return SentencePlan(sentences, pauses)
@@ -444,7 +295,7 @@ class TextNormalizer {
         isSupported: (String) -> Boolean
     ): List<SpeechSpan> {
         return SpeechPlanner.spans(sentence, sentenceLang, autoDetect, isSupported)
-            .map { SpeechSpan(normalize(it.text, it.lang, isAdvancedEnabled), it.lang) }
+            .map { SpeechSpan(normalize(it.text, it.lang, isAdvancedEnabled, alreadyClean = true), it.lang) }
             .filter { span -> span.text.any { it.isLetterOrDigit() } }
     }
 
