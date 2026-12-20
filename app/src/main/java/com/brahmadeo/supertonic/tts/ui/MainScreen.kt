@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
@@ -514,6 +515,13 @@ fun MainScreen(
 
                         ScreenReaderRow()
                     }
+                }
+
+                SettingsGroup(
+                    title = stringResource(AppR.string.summary_settings_title),
+                    icon = Icons.Default.AutoAwesome
+                ) {
+                    SummarySettingsSection()
                 }
 
                 Spacer(modifier = Modifier.height(100.dp))

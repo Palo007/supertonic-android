@@ -47,11 +47,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="supertonic" android:host="send" />
             </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
+            <!-- Shared text/links go to summary.ShareSummaryActivity (sheet), which can open the editor. -->
             <!-- Install TTS data intent -->
             <intent-filter>
                 <action android:name="android.speech.tts.engine.INSTALL_TTS_DATA" />
@@ -101,6 +97,37 @@
                 <data android:pathPattern=".*\\..*\\.pdf" />
             </intent-filter>
         </activity>
+
+        <!-- Share a link/text: "Supertonic" = style sheet, "Summarize & read" = instant default-style summary. -->
+        <activity android:name=".summary.ShareSummaryActivity"
+            android:exported="true"
+            android:label="@string/share_sheet_label"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <activity-alias android:name=".summary.InstantSummaryAlias"
+            android:targetActivity=".summary.ShareSummaryActivity"
+            android:exported="true"
+            android:label="@string/share_instant_label">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
 
         <activity android:name=".CheckDataActivity"
             android:exported="true"

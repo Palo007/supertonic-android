@@ -1384,7 +1384,9 @@ class MainActivity : ComponentActivity() {
         if (action == Intent.ACTION_SEND && type == "text/plain") {
             intent.putExtra("intent_handled", true)
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
-            val url = extractUrl(sharedText)
+            // Text already fetched (or summarized) by ShareSummaryActivity: load it as is.
+            val prefetched = intent.getBooleanExtra(EXTRA_PREFETCHED, false)
+            val url = if (prefetched) null else extractUrl(sharedText)
             if (url != null) {
                 Toast.makeText(this, "Fetching webpage text...", Toast.LENGTH_SHORT).show()
                 lifecycleScope.launch {
@@ -1533,5 +1535,10 @@ class MainActivity : ComponentActivity() {
                 e.printStackTrace()
             }
         }
+    }
+
+    companion object {
+        /** Boolean extra: EXTRA_TEXT is already the text to read, do not fetch a URL from it. */
+        const val EXTRA_PREFETCHED = "supertonic_prefetched"
     }
 }
