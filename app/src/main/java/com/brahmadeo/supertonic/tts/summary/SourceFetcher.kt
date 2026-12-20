@@ -23,9 +23,10 @@ object SourceFetcher {
         if (YouTubeTranscript.isYouTubeUrl(url)) {
             val id = YouTubeTranscript.extractVideoId(url)
                 ?: throw SummaryException(SummaryFailure.VIDEO_UNAVAILABLE, "Not a video link")
-            // Approved summary languages, English (the fallback) first.
+            // Approved summary languages, the fallback language first.
             val approved = SummaryPrefs.allowedLangs(context)
-            val langs = (listOf("en") + approved.filter { it != "en" }.sorted()).distinct()
+            val fallback = SummaryPrefs.fallbackLang(context)
+            val langs = (listOf(fallback) + approved.filter { it != fallback }.sorted()).distinct()
             val (text, title) = YouTubeTranscript.fetch(id, langs)
             return SourceText(text, SourceKind.YOUTUBE, title ?: leading, url)
         }

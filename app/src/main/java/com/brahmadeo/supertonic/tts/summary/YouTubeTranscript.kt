@@ -122,11 +122,11 @@ object YouTubeTranscript {
     private fun base(lang: String) = lang.lowercase().substringBefore('-')
 
     /**
-     * [approved] = summary languages the user approved, English first. Order:
+     * [approved] = summary languages the user approved, the fallback language first. Order:
      * 1. the spoken language, if approved (its human track, else the auto track);
      * 2. a human track in an approved language (e.g. English subtitles on an Arabic video),
      *    so Gemini does not have to translate;
-     * 3. the spoken language anyway (Gemini then summarizes in English);
+     * 3. the spoken language anyway (Gemini then summarizes in the fallback language);
      * 4. any human track, else the first track.
      * The spoken language comes from the auto-generated (asr) track, which YouTube creates in the
      * audio language, else from the default caption track of the default audio track.

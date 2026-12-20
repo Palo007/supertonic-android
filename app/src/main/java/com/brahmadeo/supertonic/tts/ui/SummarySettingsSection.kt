@@ -49,6 +49,7 @@ fun SummarySettingsSection() {
         mutableStateOf(SummaryPrefs.model(context).takeIf { it != SummaryPrefs.DEFAULT_MODEL } ?: "")
     }
     var allowed by remember { mutableStateOf(SummaryPrefs.allowedLangs(context)) }
+    var fallback by remember { mutableStateOf(SummaryPrefs.fallbackLang(context)) }
     var showLangDialog by remember { mutableStateOf(false) }
     val styles = SummaryStyle.entries
     val labels = styles.map { stringResource(it.labelRes) }
@@ -110,6 +111,24 @@ fun SummarySettingsSection() {
             modifier = Modifier.fillMaxWidth()
         )
 
+        val allLangs = SummaryLanguages.all
+        val allLangNames = allLangs.map { stringResource(it.nameRes) }
+        val fallbackName = stringResource(SummaryLanguages.byCode(fallback).nameRes)
+        DropdownSelector(
+            label = stringResource(R.string.summary_fallback_language),
+            options = allLangNames,
+            selectedOption = fallbackName,
+            onOptionSelected = { sel ->
+                val idx = allLangNames.indexOf(sel)
+                if (idx >= 0) {
+                    val code = allLangs[idx].code
+                    SummaryPrefs.setFallbackLang(context, code)
+                    fallback = code
+                    allowed = SummaryPrefs.allowedLangs(context)
+                }
+            }
+        )
+
         val langNames = SummaryLanguages.all.filter { it.code in allowed }.map { stringResource(it.nameRes) }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.weight(1f)) {
@@ -125,7 +144,7 @@ fun SummarySettingsSection() {
             }
         }
         Text(
-            text = stringResource(R.string.summary_languages_hint),
+            text = stringResource(R.string.summary_languages_hint, fallbackName),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -142,10 +161,10 @@ fun SummarySettingsSection() {
                             .verticalScroll(rememberScrollState())
                     ) {
                         SummaryLanguages.all.forEach { lang ->
-                            val isEnglish = lang.code == SummaryLanguages.ENGLISH
-                            val checked = isEnglish || lang.code in draft
+                            val isFallback = lang.code == fallback
+                            val checked = isFallback || lang.code in draft
                             val toggle = {
-                                if (!isEnglish) {
+                                if (!isFallback) {
                                     if (lang.code in draft) draft.remove(lang.code) else draft.add(lang.code)
                                 }
                             }
@@ -153,22 +172,22 @@ fun SummarySettingsSection() {
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = !isEnglish) { toggle() }
+                                    .clickable(enabled = !isFallback) { toggle() }
                             ) {
                                 Checkbox(
                                     checked = checked,
                                     onCheckedChange = { toggle() },
-                                    enabled = !isEnglish
+                                    enabled = !isFallback
                                 )
                                 val name = stringResource(lang.nameRes)
-                                Text(if (isEnglish) "$name ${stringResource(R.string.summary_languages_fallback)}" else name)
+                                Text(if (isFallback) "$name ${stringResource(R.string.summary_languages_fallback)}" else name)
                             }
                         }
                     }
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        val result = draft.toSet() + SummaryLanguages.ENGLISH
+                        val result = draft.toSet() + fallback
                         SummaryPrefs.setAllowedLangs(context, result)
                         allowed = result
                         showLangDialog = false

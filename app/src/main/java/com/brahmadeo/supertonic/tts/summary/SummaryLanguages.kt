@@ -43,7 +43,9 @@ object SummaryLanguages {
         SummaryLanguage("vi", R.string.lang_vietnamese, "Vietnamese")
     )
 
-    /** English names (list order) for the given codes; "English" is always included. */
+    fun byCode(code: String): SummaryLanguage = all.firstOrNull { it.code == code } ?: all.first()
+
+    /** English names (list order) for the given codes. */
     fun englishNames(codes: Set<String>): List<String> =
-        all.filter { it.code == ENGLISH || it.code in codes }.map { it.englishName }
+        all.filter { it.code in codes }.map { it.englishName }
 }

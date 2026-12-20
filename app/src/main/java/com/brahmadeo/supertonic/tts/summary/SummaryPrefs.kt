@@ -11,6 +11,7 @@ object SummaryPrefs {
     private const val KEY_STYLE = "summary_default_style"
     private const val KEY_MODEL = "summary_model"
     private const val KEY_LANGS = "summary_allowed_langs"
+    private const val KEY_FALLBACK = "summary_fallback_lang"
 
     private fun p(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -26,16 +27,30 @@ object SummaryPrefs {
         p(ctx).edit().apply { if (m.isEmpty()) remove(KEY_MODEL) else putString(KEY_MODEL, m) }.apply()
     }
 
+    /** Language used when the source language is not approved. Always one of [SummaryLanguages.all]. */
+    fun fallbackLang(ctx: Context): String {
+        val stored = p(ctx).getString(KEY_FALLBACK, null)
+        return stored?.takeIf { c -> SummaryLanguages.all.any { it.code == c } } ?: SummaryLanguages.ENGLISH
+    }
+
+    /** Sets the fallback language and makes sure it is also an approved language. */
+    fun setFallbackLang(ctx: Context, code: String) {
+        val langs = HashSet(allowedLangs(ctx))
+        langs.add(code)
+        p(ctx).edit().putString(KEY_FALLBACK, code).putStringSet(KEY_LANGS, langs).apply()
+    }
+
+    /** Approved summary languages; the fallback language is always included. */
     fun allowedLangs(ctx: Context): Set<String> {
         val stored = p(ctx).getStringSet(KEY_LANGS, null)
         val copy: MutableSet<String> = if (stored == null) mutableSetOf("en", "sk") else HashSet(stored)
-        copy.add("en")
+        copy.add(fallbackLang(ctx))
         return copy
     }
 
     fun setAllowedLangs(ctx: Context, langs: Set<String>) {
         val copy = HashSet(langs)
-        copy.add("en")
+        copy.add(fallbackLang(ctx))
         p(ctx).edit().putStringSet(KEY_LANGS, copy).apply()
     }
 }
