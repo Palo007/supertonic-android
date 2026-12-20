@@ -18,4 +18,5 @@ interface IPlaybackService {
     oneway void setSpeed(float speed);
     float getSpeed();
     oneway void speakOnce(String text, String lang, String stylePath, float speed, int steps);
+    oneway void speakOnceFrom(String text, String lang, String stylePath, float speed, int steps, int startIndex);
 }

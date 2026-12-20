@@ -63,6 +63,10 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
             this@PlaybackService.synthesizeAndPlay(text, lang, stylePath, speed, steps, 0, oneShot = true)
         }
 
+        override fun speakOnceFrom(text: String, lang: String, stylePath: String, speed: Float, steps: Int, startIndex: Int) {
+            this@PlaybackService.synthesizeAndPlay(text, lang, stylePath, speed, steps, startIndex, oneShot = true)
+        }
+
         override fun addToQueue(text: String, lang: String, stylePath: String, speed: Float, steps: Int, startIndex: Int) {
             this@PlaybackService.addToQueue(text, lang, stylePath, speed, steps, startIndex)
         }
@@ -290,6 +294,11 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
         const val AUDIO_WRITE_CHUNK_SIZE = 8192
         /** Max piece length (bytes) when splitting the first item into whole sentences. */
         const val PROGRESSIVE_MAX_LEN = 100
+        /** Text/lang of the current one-shot read (null otherwise); lets PlaybackActivity show it without touching saved resume state. */
+        @Volatile var oneShotText: String? = null
+        @Volatile var oneShotLang: String? = null
+        /** True while a one-shot session is synthesizing/playing/paused; false after it stops/finishes or a normal read starts. */
+        @Volatile var oneShotActive: Boolean = false
         /** Silence between progressive pieces, matching the native call() (0.1 s). */
         const val PIECE_SILENCE_SEC = 0.1f
         /** A pause longer than this falls back to a full stop (releases track, focus, wakelock). */
@@ -473,6 +482,9 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
     fun synthesizeAndPlay(text: String, lang: String, stylePath: String, speed: Float, steps: Int, startIndex: Int = 0, oneShot: Boolean = false) {
         perfMarkStart("start idx=$startIndex")
         oneShotSession = oneShot
+        oneShotActive = oneShot
+        oneShotText = if (oneShot) text else null
+        oneShotLang = if (oneShot) lang else null
         val clampedSpeed = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(speed)
         playbackSpeed = clampedSpeed
         getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit {
@@ -940,6 +952,7 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
         loadChapterJob?.cancel()
 
         if (removeNotification) {
+            oneShotActive = false
             currentSentenceIndex = -1
             if (wakeLock?.isHeld == true) wakeLock?.release()
             setSleepTimer(0)
@@ -1228,8 +1241,9 @@ class PlaybackService : Service(), SupertonicTTS.ProgressListener, AudioManager.
         val activityIntent = Intent(this, com.brahmadeo.supertonic.tts.PlaybackActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("is_resume", true)
+            if (oneShotSession && oneShotText != null) putExtra("is_oneshot", true)
         }
-        val pendingIntent = PendingIntent.getActivity(this, 0, activityIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pendingIntent = PendingIntent.getActivity(this, if (oneShotSession) 1 else 0, activityIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(status)

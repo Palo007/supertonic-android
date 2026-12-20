@@ -69,6 +69,8 @@ class PlaybackActivity : ComponentActivity() {
     private var currentChapterHref: String? = null
     private var currentPageIndex: Int = -1
     private var isRecreating = false
+    /** True while showing a one-shot read (summary / screen reader): saved resume state must stay untouched. */
+    private var viewingOneShot = false
     private val isLoadingNextState = mutableStateOf(false)
     private lateinit var ebookParser: EbookParser
 
@@ -88,6 +90,7 @@ class PlaybackActivity : ComponentActivity() {
             runOnUiThread {
                 isPlayingState.value = isPlaying
                 isServiceActiveState.value = isPlaying || isSynthesizing
+                if (isPlaying || isSynthesizing) syncOneShotMode()
             }
         }
 
@@ -100,6 +103,7 @@ class PlaybackActivity : ComponentActivity() {
                     if (current == -1) {
                         return@runOnUiThread
                     }
+                    syncOneShotMode()
                     currentIndexState.intValue = current
                     updateIndexState(current)
                     if (total > 0 && current !in 0 until total) {
@@ -130,6 +134,8 @@ class PlaybackActivity : ComponentActivity() {
 
         override fun onChapterChanged(newText: String, chapterHref: String?, pageIndex: Int) {
             runOnUiThread {
+                if (viewingOneShot && !syncOneShotMode()) return@runOnUiThread
+                if (viewingOneShot) return@runOnUiThread
                 currentText = newText
                 currentChapterHref = chapterHref
                 currentPageIndex = pageIndex
@@ -276,26 +282,79 @@ class PlaybackActivity : ComponentActivity() {
         }
     }
 
+    private fun enterOneShotView(text: String, lang: String) {
+        viewingOneShot = true
+        val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
+        currentText = text
+        currentLang = lang
+        currentVoicePath = prefs.getString("last_voice_path", "") ?: ""
+        val rawSpeed = prefs.getFloat("last_speed", 1.10f)
+        currentSpeed = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(if (rawSpeed.isNaN()) 1.10f else rawSpeed)
+        currentSpeedState.floatValue = currentSpeed
+        currentSteps = prefs.getInt("last_steps", 5)
+        currentBookPath = null
+        currentChapterHref = null
+        currentPageIndex = -1
+        currentIndexState.intValue = -1
+    }
+
+    /** Loads the saved book/article resume state into memory and leaves one-shot view mode. */
+    private fun applySavedState() {
+        viewingOneShot = false
+        val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
+        currentText = prefs.getString("last_text", "") ?: ""
+        currentVoicePath = prefs.getString("last_voice_path", "") ?: ""
+        val rawSpeed = prefs.getFloat("last_speed", 1.10f)
+        val validatedSpeed = if (rawSpeed.isNaN()) 1.10f else rawSpeed
+        currentSpeed = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(validatedSpeed)
+        currentSpeedState.floatValue = currentSpeed
+        currentSteps = prefs.getInt("last_steps", 5)
+        currentLang = prefs.getString("last_lang", "en") ?: "en"
+        currentIndexState.intValue = prefs.getInt("last_index", 0)
+        currentBookPath = prefs.getString("last_book_path", null)
+        currentChapterHref = prefs.getString("last_chapter_href", null)
+        currentPageIndex = prefs.getInt("last_page_index", -1)
+    }
+
+    /**
+     * Keeps the view in step with the service's session kind (UI thread).
+     * Returns true if the mode switched (list was rebuilt).
+     */
+    private fun syncOneShotMode(): Boolean {
+        val osText = PlaybackService.oneShotText
+        if (!viewingOneShot) {
+            if (osText != null && PlaybackService.oneShotActive) {
+                enterOneShotView(osText, PlaybackService.oneShotLang ?: "en")
+                val idx = try { playbackService?.getCurrentIndex() ?: -1 } catch (_: Exception) { -1 }
+                if (idx != -1) currentIndexState.intValue = idx
+                setupList(currentText)
+                return true
+            }
+        } else if (!PlaybackService.oneShotActive) {
+            val active = try { playbackService?.isServiceActive == true } catch (_: Exception) { false }
+            if (active) {
+                applySavedState()
+                val idx = try { playbackService?.getCurrentIndex() ?: -1 } catch (_: Exception) { -1 }
+                if (idx != -1) currentIndexState.intValue = idx
+                setupList(currentText)
+                return true
+            }
+        }
+        return false
+    }
+
     private fun handleIntent(intent: Intent) {
         val isResumeExtra = intent.getBooleanExtra("is_resume", false)
         val hasTextExtra = intent.hasExtra(EXTRA_TEXT)
         val shouldResume = isResumeExtra || isRecreating || !hasTextExtra
         
-        if (shouldResume) {
-            val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-            currentText = prefs.getString("last_text", "") ?: ""
-            currentVoicePath = prefs.getString("last_voice_path", "") ?: ""
-            val rawSpeed = prefs.getFloat("last_speed", 1.10f)
-            val validatedSpeed = if (rawSpeed.isNaN()) 1.10f else rawSpeed
-            currentSpeed = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(validatedSpeed)
-            currentSpeedState.floatValue = currentSpeed
-            currentSteps = prefs.getInt("last_steps", 5)
-            currentLang = prefs.getString("last_lang", "en") ?: "en"
-            currentIndexState.intValue = prefs.getInt("last_index", 0)
-            currentBookPath = prefs.getString("last_book_path", null)
-            currentChapterHref = prefs.getString("last_chapter_href", null)
-            currentPageIndex = prefs.getInt("last_page_index", -1)
+        val oneShotText = PlaybackService.oneShotText
+        if (isResumeExtra && intent.getBooleanExtra("is_oneshot", false) && oneShotText != null) {
+            enterOneShotView(oneShotText, PlaybackService.oneShotLang ?: "en")
+        } else if (shouldResume) {
+            applySavedState()
         } else {
+            viewingOneShot = false
             currentText = intent.getStringExtra(EXTRA_TEXT) ?: ""
             currentVoicePath = intent.getStringExtra(EXTRA_VOICE_PATH) ?: ""
             currentSpeed = intent.getFloatExtra(EXTRA_SPEED, 1.10f)
@@ -319,9 +378,10 @@ class PlaybackActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        syncOneShotMode()
         val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
         val newText = prefs.getString("last_text", "") ?: ""
-        if (newText.isNotEmpty() && newText != currentText) {
+        if (!viewingOneShot && newText.isNotEmpty() && newText != currentText) {
             currentText = newText
             currentVoicePath = prefs.getString("last_voice_path", "") ?: ""
             val rawSpeed = prefs.getFloat("last_speed", 1.10f)
@@ -467,6 +527,10 @@ class PlaybackActivity : ComponentActivity() {
 
     private fun startPlaybackFromIntent() {
         if (currentText.isEmpty()) return
+        if (viewingOneShot) {
+            replayOneShot(0)
+            return
+        }
         saveState()
         try {
             playbackService?.speed = currentSpeed
@@ -476,8 +540,20 @@ class PlaybackActivity : ComponentActivity() {
         }
     }
 
+    private fun replayOneShot(index: Int) {
+        try {
+            playbackService?.speakOnceFrom(currentText, currentLang, currentVoicePath, currentSpeed, currentSteps, index)
+        } catch (e: RemoteException) {
+            e.printStackTrace()
+        }
+    }
+
     private fun playFromIndex(index: Int) {
         if (currentText.isEmpty()) return
+        if (viewingOneShot) {
+            replayOneShot(index)
+            return
+        }
         saveState()
         try {
             playbackService?.synthesizeAndPlay(currentText, currentLang, currentVoicePath, currentSpeed, currentSteps, index)
@@ -487,6 +563,13 @@ class PlaybackActivity : ComponentActivity() {
     }
 
     private fun saveState() {
+        if (viewingOneShot) {
+            getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit {
+                putFloat("last_speed", currentSpeed)
+                putFloat("speed", currentSpeed)
+            }
+            return
+        }
         getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit {
             putString("last_text", currentText)
                 .putString("last_voice_path", currentVoicePath)
@@ -502,12 +585,14 @@ class PlaybackActivity : ComponentActivity() {
     }
 
     private fun updateIndexState(index: Int) {
+        if (viewingOneShot) return
         getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit {
             putInt("last_index", index)
         }
     }
 
     private fun clearState() {
+        if (viewingOneShot) return
         getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit {
             putBoolean("is_playing", false)
         }
