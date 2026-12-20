@@ -268,4 +268,8 @@
     <string name="summary_languages_hint">Other languages are summarized in English.</string>
     <string name="read_aloud_label">Read aloud</string>
     <string name="summary_reading_text">Reading selected text</string>
+    <!-- Text-selection (⋮) menu labels: prefixed so the three entries stand out among other apps. -->
+    <string name="process_text_sheet_label">Supertonic: summary options</string>
+    <string name="process_text_instant_label">Supertonic: summarize &amp; read</string>
+    <string name="process_text_read_label">Supertonic: read aloud</string>
 </resources>
