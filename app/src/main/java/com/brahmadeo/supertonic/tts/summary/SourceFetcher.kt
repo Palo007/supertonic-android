@@ -4,7 +4,6 @@ import android.content.Context
 import com.brahmadeo.supertonic.tts.utils.EbookParser
 import org.jsoup.HttpStatusException
 import java.io.IOException
-import java.util.Locale
 
 object SourceFetcher {
     private val URL_REGEX = Regex("https?://\\S+")
@@ -24,7 +23,9 @@ object SourceFetcher {
         if (YouTubeTranscript.isYouTubeUrl(url)) {
             val id = YouTubeTranscript.extractVideoId(url)
                 ?: throw SummaryException(SummaryFailure.VIDEO_UNAVAILABLE, "Not a video link")
-            val langs = listOf(Locale.getDefault().language, "sk", "en").filter { it.isNotBlank() }.distinct()
+            // Approved summary languages, English (the fallback) first.
+            val approved = SummaryPrefs.allowedLangs(context)
+            val langs = (listOf("en") + approved.filter { it != "en" }.sorted()).distinct()
             val (text, title) = YouTubeTranscript.fetch(id, langs)
             return SourceText(text, SourceKind.YOUTUBE, title ?: leading, url)
         }

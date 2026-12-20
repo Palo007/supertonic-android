@@ -121,20 +121,27 @@ object YouTubeTranscript {
 
     private fun base(lang: String) = lang.lowercase().substringBefore('-')
 
-    private fun pickTrack(tracks: List<Track>, preferred: List<String>, original: String?): Track {
+    /**
+     * [approved] = summary languages the user approved, English first. Order:
+     * 1. the spoken language, if approved (its human track, else the auto track);
+     * 2. a human track in an approved language (e.g. English subtitles on an Arabic video),
+     *    so Gemini does not have to translate;
+     * 3. the spoken language anyway (Gemini then summarizes in English);
+     * 4. any human track, else the first track.
+     * The spoken language comes from the auto-generated (asr) track, which YouTube creates in the
+     * audio language, else from the default caption track of the default audio track.
+     */
+    private fun pickTrack(tracks: List<Track>, approved: List<String>, defaultCaptionLang: String?): Track {
         val manual = tracks.filter { !it.asr }
         val auto = tracks.filter { it.asr }
-        if (original != null) {
-            val ob = base(original)
-            manual.firstOrNull { base(it.lang) == ob }?.let { return it }
-            auto.firstOrNull { base(it.lang) == ob }?.let { return it }
+        val okBases = approved.map { base(it) }
+        val spoken = auto.firstOrNull()?.lang?.let { base(it) } ?: defaultCaptionLang?.let { base(it) }
+        fun spokenTrack(): Track? = spoken?.let { sp ->
+            manual.firstOrNull { base(it.lang) == sp } ?: auto.firstOrNull { base(it.lang) == sp }
         }
-        val prefBases = preferred.map { base(it) }
-        // An ASR track is generated in the spoken language: prefer that language's own captions.
-        auto.firstOrNull()?.let { asr ->
-            return manual.firstOrNull { base(it.lang) == base(asr.lang) } ?: asr
-        }
-        for (p in prefBases) manual.firstOrNull { base(it.lang) == p }?.let { return it }
+        if (spoken != null && spoken in okBases) spokenTrack()?.let { return it }
+        for (p in okBases) manual.firstOrNull { base(it.lang) == p }?.let { return it }
+        spokenTrack()?.let { return it }
         return manual.firstOrNull() ?: tracks.first()
     }
 
