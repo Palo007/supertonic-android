@@ -10,6 +10,7 @@ object SummaryPrefs {
     private const val KEY_API = "summary_api_key"
     private const val KEY_STYLE = "summary_default_style"
     private const val KEY_MODEL = "summary_model"
+    private const val KEY_LANGS = "summary_allowed_langs"
 
     private fun p(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -23,5 +24,18 @@ object SummaryPrefs {
     fun setModel(ctx: Context, model: String) {
         val m = model.trim()
         p(ctx).edit().apply { if (m.isEmpty()) remove(KEY_MODEL) else putString(KEY_MODEL, m) }.apply()
+    }
+
+    fun allowedLangs(ctx: Context): Set<String> {
+        val stored = p(ctx).getStringSet(KEY_LANGS, null)
+        val copy: MutableSet<String> = if (stored == null) mutableSetOf("en", "sk") else HashSet(stored)
+        copy.add("en")
+        return copy
+    }
+
+    fun setAllowedLangs(ctx: Context, langs: Set<String>) {
+        val copy = HashSet(langs)
+        copy.add("en")
+        p(ctx).edit().putStringSet(KEY_LANGS, copy).apply()
     }
 }

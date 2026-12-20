@@ -27,7 +27,7 @@ object GeminiSummarizer {
             val key = SummaryPrefs.apiKey(context) ?: throw SummaryException(SummaryFailure.NO_API_KEY)
             if (source.text.isBlank()) throw SummaryException(SummaryFailure.NO_TEXT, "empty text")
             val text = truncate(source.text.trim())
-            val body = buildBody(buildPrompt(style, source.kind), text)
+            val body = buildBody(buildPrompt(style, source.kind, SummaryLanguages.englishNames(SummaryPrefs.allowedLangs(context))), text)
             val start = System.currentTimeMillis()
             var model = SummaryPrefs.model(context)
             var switched = false

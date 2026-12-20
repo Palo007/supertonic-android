@@ -5,6 +5,16 @@ import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.Alignment
+import com.brahmadeo.supertonic.tts.summary.SummaryLanguages
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
@@ -38,6 +48,8 @@ fun SummarySettingsSection() {
     var model by remember {
         mutableStateOf(SummaryPrefs.model(context).takeIf { it != SummaryPrefs.DEFAULT_MODEL } ?: "")
     }
+    var allowed by remember { mutableStateOf(SummaryPrefs.allowedLangs(context)) }
+    var showLangDialog by remember { mutableStateOf(false) }
     val styles = SummaryStyle.entries
     val labels = styles.map { stringResource(it.labelRes) }
 
@@ -97,6 +109,76 @@ fun SummarySettingsSection() {
             shape = MaterialTheme.shapes.medium,
             modifier = Modifier.fillMaxWidth()
         )
+
+        val langNames = SummaryLanguages.all.filter { it.code in allowed }.map { stringResource(it.nameRes) }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.summary_languages), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    langNames.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = { showLangDialog = true }) {
+                Text(stringResource(R.string.summary_languages_change))
+            }
+        }
+        Text(
+            text = stringResource(R.string.summary_languages_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        if (showLangDialog) {
+            val draft = remember { mutableStateListOf<String>().apply { addAll(allowed) } }
+            AlertDialog(
+                onDismissRequest = { showLangDialog = false },
+                title = { Text(stringResource(R.string.summary_languages)) },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 400.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        SummaryLanguages.all.forEach { lang ->
+                            val isEnglish = lang.code == SummaryLanguages.ENGLISH
+                            val checked = isEnglish || lang.code in draft
+                            val toggle = {
+                                if (!isEnglish) {
+                                    if (lang.code in draft) draft.remove(lang.code) else draft.add(lang.code)
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !isEnglish) { toggle() }
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { toggle() },
+                                    enabled = !isEnglish
+                                )
+                                val name = stringResource(lang.nameRes)
+                                Text(if (isEnglish) "$name ${stringResource(R.string.summary_languages_fallback)}" else name)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val result = draft.toSet() + SummaryLanguages.ENGLISH
+                        SummaryPrefs.setAllowedLangs(context, result)
+                        allowed = result
+                        showLangDialog = false
+                    }) { Text(stringResource(android.R.string.ok)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLangDialog = false }) { Text(stringResource(android.R.string.cancel)) }
+                }
+            )
+        }
 
         Text(
             text = stringResource(R.string.summary_privacy_note),

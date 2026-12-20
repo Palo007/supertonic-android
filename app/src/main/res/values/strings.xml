@@ -262,4 +262,8 @@
     <string name="summary_err_blocked">Gemini blocked this content.</string>
     <string name="summary_err_empty">Gemini returned an empty summary.</string>
     <string name="summary_err_unknown">Something went wrong.</string>
+    <string name="summary_languages">Summary languages</string>
+    <string name="summary_languages_change">Change</string>
+    <string name="summary_languages_fallback">(fallback)</string>
+    <string name="summary_languages_hint">Other languages are summarized in English.</string>
 </resources>
