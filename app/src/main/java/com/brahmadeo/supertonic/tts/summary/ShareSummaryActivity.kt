@@ -86,7 +86,10 @@ class ShareSummaryActivity : ComponentActivity() {
         source = null
         instantReading = false
         activeSignal = null
-        instant = i.component?.className?.endsWith("InstantSummaryAlias") == true
+        val cls = i.component?.className.orEmpty()
+        // ReadAloudAlias (text-selection menu): read the selected text as is, no summary.
+        val readAloud = cls.endsWith("ReadAloudAlias")
+        instant = readAloud || cls.endsWith("InstantSummaryAlias")
         shared = (i.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT))
             ?.toString()?.trim().orEmpty()
         subject = i.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.takeIf { it.isNotEmpty() }
@@ -103,10 +106,13 @@ class ShareSummaryActivity : ComponentActivity() {
             reading = SummaryReader.speaker(this).isActive,
         )
         if (instant) {
+            instantReading = readAloud
             job = lifecycleScope.launch {
                 try {
-                    val src = SourceFetcher.fetch(this@ShareSummaryActivity, shared)
-                    val summary = GeminiSummarizer.summarize(this@ShareSummaryActivity, src, style)
+                    val summary = if (readAloud) capText(shared) else {
+                        val src = SourceFetcher.fetch(this@ShareSummaryActivity, shared)
+                        GeminiSummarizer.summarize(this@ShareSummaryActivity, src, style)
+                    }
                     val signal = CompletableDeferred<Unit>()
                     activeSignal = signal
                     if (!SummaryReader.speaker(this@ShareSummaryActivity).speak(summary)) {
@@ -115,7 +121,7 @@ class ShareSummaryActivity : ComponentActivity() {
                         instantReading = true
                         // Stay in the foreground until the bound service is active (it goes foreground).
                         withTimeoutOrNull(8_000L) { signal.await() }
-                        toast(getString(R.string.summary_reading))
+                        toast(getString(if (readAloud) R.string.summary_reading_text else R.string.summary_reading))
                     }
                 } catch (e: CancellationException) {
                     throw e

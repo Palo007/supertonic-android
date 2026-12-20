@@ -127,6 +127,23 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Text-selection menu only: read the selected text aloud, no summary. -->
+        <activity-alias android:name=".summary.ReadAloudAlias"
+            android:targetActivity=".summary.ShareSummaryActivity"
+            android:exported="true"
+            android:label="@string/read_aloud_label">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity-alias>
 
         <activity android:name=".CheckDataActivity"
