@@ -246,6 +246,8 @@ dependencies {
 
     implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
     implementation 'org.jsoup:jsoup:1.23.2'
+    // On-device OCR fallback for the screen reader (apps that hide their text from accessibility, e.g. X)
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
 
     // Tooling and Tests
     debugImplementation 'androidx.compose.ui:ui-tooling'

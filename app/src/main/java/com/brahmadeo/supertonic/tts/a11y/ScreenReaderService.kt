@@ -212,6 +212,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
      */
     private fun collectWithRetry(select: (List<TextBlock>) -> List<TextBlock>): String {
         var text = ""
+        var treeChars = 0
         for (attempt in 0 until COLLECT_ATTEMPTS) {
             if (attempt > 0) {
                 try { Thread.sleep(COLLECT_RETRY_MS) } catch (_: InterruptedException) { return text }
@@ -222,8 +223,21 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
                 Log.w(TAG, "collect failed", e)
                 emptyList()
             }
+            treeChars = blocks.sumOf { it.text.length }
             text = try { ScreenTextLayout.join(select(blocks)) } catch (_: Exception) { "" }
             if (text.isNotBlank() && blocks.size >= SPARSE_BLOCKS) break
+        }
+        var ocrUsed = false
+        if (treeChars < SPARSE_TREE_CHARS) {
+            // The app draws its text without exposing it (X/Twitter): read the screenshot instead.
+            // Same selection (point / area / whole screen) is applied to the OCR lines.
+            try { Thread.sleep(OCR_EXTRA_DELAY_MS) } catch (_: InterruptedException) { return text }
+            val ocr = ScreenOcr.recognize(this)
+            val ocrText = try { ScreenTextLayout.join(select(ocr)) } catch (_: Exception) { "" }
+            if (ocrText.isNotBlank()) { text = ocrText; ocrUsed = true }
+            Log.i(TAG, "treeChars=$treeChars ocrRan=true ocrBlocks=${ocr.size} ocrUsed=$ocrUsed")
+        } else {
+            Log.i(TAG, "treeChars=$treeChars ocrRan=false")
         }
         return text
     }
@@ -256,10 +270,14 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         /** Lets the notification shade finish collapsing before the selection layer appears. */
         private const val SHADE_DELAY_MS = 350L
         private const val SHADE_POLL_MS = 100L
+        /** Extra wait before a screenshot so the removed selection layer is really gone. */
+        private const val OCR_EXTRA_DELAY_MS = 250L
         private const val COLLECT_ATTEMPTS = 3
         private const val COLLECT_RETRY_MS = 400L
         /** Fewer blocks than this on screen usually means a browser tree that isn't built yet. */
         private const val SPARSE_BLOCKS = 4
+        /** Total tree text below this (chars) means the app hides its content: OCR is allowed. */
+        private const val SPARSE_TREE_CHARS = 240
         /** Never wait longer than this for the shade; show the selection anyway. */
         private const val SHADE_MAX_WAIT_MS = 2_000L
         private const val START_REQUEST_TTL_MS = 10_000L

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sumrow_summarize">Summarize</string>
+    <string name="sumrow_same_as_text">Same as text</string>
+    <string name="sumrow_result_show">Show first</string>
+    <string name="sumrow_result_read">Read aloud</string>
+    <string name="sumrow_result_show_option">Show the summary first</string>
+    <string name="sumrow_result_read_option">Read aloud straight away</string>
+    <string name="sumrow_make_default">Make default</string>
+    <string name="sumrow_read_aloud">Read aloud</string>
+    <string name="sumrow_copy">Copy</string>
+    <string name="sumrow_key_title">Gemini API key needed</string>
+    <string name="sumrow_save">Save</string>
+</resources>

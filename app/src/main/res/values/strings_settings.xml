@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setg_title">Settings</string>
+    <string name="setg_back">Back</string>
+    <string name="setg_voice_speech">Voice &amp; speech</string>
+    <string name="setg_summaries">Summaries</string>
+    <string name="setg_summaries_sub">Gemini link and text summaries</string>
+    <string name="setg_pronunciation">Pronunciation</string>
+    <string name="setg_pronunciation_sub">Custom word pronunciations</string>
+    <string name="setg_advanced">Advanced</string>
+    <string name="setg_on">On</string>
+    <string name="setg_off">Off</string>
+    <string name="setg_danger_zone">Danger zone</string>
+</resources>

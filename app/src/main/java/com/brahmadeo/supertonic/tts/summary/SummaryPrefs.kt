@@ -11,6 +11,8 @@ object SummaryPrefs {
     private const val KEY_STYLE = "summary_default_style"
     private const val KEY_MODEL = "summary_model"
     private const val KEY_LANGS = "summary_allowed_langs"
+    private const val KEY_RESULT_MODE = "summary_result_mode"
+    private const val KEY_OUT_LANG = "summary_output_lang"
     private const val KEY_FALLBACK = "summary_fallback_lang"
 
     private fun p(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -52,5 +54,18 @@ object SummaryPrefs {
         val copy = HashSet(langs)
         copy.add(fallbackLang(ctx))
         p(ctx).edit().putStringSet(KEY_LANGS, copy).apply()
+    }
+
+    fun resultMode(ctx: Context): SummaryResultMode {
+        val k = p(ctx).getString(KEY_RESULT_MODE, null)
+        return SummaryResultMode.entries.firstOrNull { it.key == k } ?: SummaryResultMode.SHOW_FIRST
+    }
+    fun setResultMode(ctx: Context, mode: SummaryResultMode) { p(ctx).edit().putString(KEY_RESULT_MODE, mode.key).apply() }
+
+    /** Forced output language code for in-app summaries; null = auto (same as the text). */
+    fun outputLang(ctx: Context): String? =
+        p(ctx).getString(KEY_OUT_LANG, null)?.takeIf { c -> SummaryLanguages.all.any { it.code == c } }
+    fun setOutputLang(ctx: Context, code: String?) {
+        p(ctx).edit().apply { if (code == null) remove(KEY_OUT_LANG) else putString(KEY_OUT_LANG, code) }.apply()
     }
 }

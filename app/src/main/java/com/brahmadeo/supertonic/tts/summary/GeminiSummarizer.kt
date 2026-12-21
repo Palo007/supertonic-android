@@ -22,14 +22,14 @@ object GeminiSummarizer {
 
     private class Http(val code: Int, val body: String, val retryAfterMs: Long?)
 
-    suspend fun summarize(context: Context, source: SourceText, style: SummaryStyle): String =
+    suspend fun summarize(context: Context, source: SourceText, style: SummaryStyle, forcedLanguage: String? = null): String =
         withContext(Dispatchers.IO) {
             val key = SummaryPrefs.apiKey(context) ?: throw SummaryException(SummaryFailure.NO_API_KEY)
             if (source.text.isBlank()) throw SummaryException(SummaryFailure.NO_TEXT, "empty text")
             val text = truncate(source.text.trim())
             val fallback = SummaryLanguages.byCode(SummaryPrefs.fallbackLang(context)).englishName
             val allowedNames = SummaryLanguages.englishNames(SummaryPrefs.allowedLangs(context))
-            val body = buildBody(buildPrompt(style, source.kind, allowedNames, fallback), text)
+            val body = buildBody(buildPrompt(style, source.kind, allowedNames, fallback, forcedLanguage), text)
             val start = System.currentTimeMillis()
             var model = SummaryPrefs.model(context)
             var switched = false
