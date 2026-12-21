@@ -4,14 +4,29 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
-## Unreleased
+## v3.3.8-fork.2 — 2026-12-21
 
+The APK is now a release build. The earlier fork APKs were development builds,
+which made speech about 7% slower with the V3 model. It updates earlier fork
+versions in place and keeps your settings.
+
+### Speed and playback
+- **Full engine speed**: with V3, the release build matches the original app
+  (3.04x against 3.02x real time on the same phone).
 - **Fewer gaps with the V3 model**: later parts of a text are split while there is
-  too little audio ready. A very short title followed by a very long sentence can
-  still leave a gap of about 2 seconds.
+  too little audio ready. In tests at 1.7x and 2.45x speed, long texts played
+  without gaps.
 - **Pause during the last words** now stays paused.
 - **Queue**: moving to the next item no longer blocks the app's interface.
+
+### Fixes
+- **Speed on the home screen and in Settings** is now used for new readings.
+  Before, the previous speed was used instead.
 - **System voice**: a stopped request is now reported as stopped, not finished.
+
+### Known limit
+- With V3, a very short title followed by a very long sentence can still leave a
+  gap of about 2 seconds.
 
 ## v3.3.8-fork.1 — 2026-12-21
 
