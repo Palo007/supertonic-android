@@ -280,6 +280,13 @@ fun HistoryItemRow(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.source.isNotEmpty()) {
+                        Text(
+                            text = item.source + " • ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                     Text(
                         text = item.voiceName,
                         style = MaterialTheme.typography.labelSmall,

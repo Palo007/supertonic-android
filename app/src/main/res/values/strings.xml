@@ -266,6 +266,9 @@
     <string name="summary_err_no_api_key">No Gemini API key. Add one in Supertonic Settings.</string>
     <string name="summary_err_bad_api_key">The Gemini API key was rejected. Check it in Supertonic Settings.</string>
     <string name="summary_err_quota">Gemini quota exceeded. Try again later.</string>
+    <string name="history_source_summary">Summary</string>
+    <string name="history_source_read_aloud">Read aloud</string>
+    <string name="history_source_screen_reader">Screen reader</string>
     <string name="summary_err_timeout">Gemini did not answer in time. Try again, or raise the timeout in Settings.</string>
     <string name="summary_err_network">Network error. Check your connection.</string>
     <string name="summary_err_no_subtitles">This video has no subtitles to summarize.</string>

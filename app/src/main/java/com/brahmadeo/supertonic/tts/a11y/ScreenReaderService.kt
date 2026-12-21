@@ -257,7 +257,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
             return
         }
         val sp = speaker ?: return
-        if (!sp.speak(text)) toast(R.string.screen_reader_no_model)
+        if (!sp.speak(text, getString(R.string.history_source_screen_reader))) toast(R.string.screen_reader_no_model)
     }
 
     private fun toast(res: Int) {

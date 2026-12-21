@@ -89,7 +89,7 @@ class InAppSummaryController(appContext: Context, private val scope: CoroutineSc
         val s = summary ?: return
         val speaker = SummaryReader.speaker(ctx)
         install()
-        if (speaker.speak(s)) {
+        if (speaker.speak(s, ctx.getString(R.string.history_source_summary))) {
             reading = true
         } else {
             reading = false

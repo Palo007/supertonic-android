@@ -115,7 +115,8 @@ class ShareSummaryActivity : ComponentActivity() {
                     }
                     val signal = CompletableDeferred<Unit>()
                     activeSignal = signal
-                    if (!SummaryReader.speaker(this@ShareSummaryActivity).speak(summary)) {
+                    val label = getString(if (readAloud) R.string.history_source_read_aloud else R.string.history_source_summary)
+                    if (!SummaryReader.speaker(this@ShareSummaryActivity).speak(summary, label)) {
                         toast(getString(R.string.summary_err_no_voice), long = true)
                     } else {
                         instantReading = true
@@ -148,12 +149,12 @@ class ShareSummaryActivity : ComponentActivity() {
 
     private fun summarizeSheet(style: SummaryStyle) = runSheet { 
         val summary = GeminiSummarizer.summarize(this, ensureSource(), style)
-        val ok = SummaryReader.speaker(this).speak(summary)
+        val ok = SummaryReader.speaker(this).speak(summary, getString(R.string.history_source_summary))
         ui = ui.copy(phase = SharePhase.DONE, summary = summary, error = if (ok) null else getString(R.string.summary_err_no_voice))
     }
 
     private fun readFull() = runSheet {
-        val ok = SummaryReader.speaker(this).speak(capText(ensureSource().text))
+        val ok = SummaryReader.speaker(this).speak(capText(ensureSource().text), getString(R.string.history_source_read_aloud))
         ui = ui.copy(phase = SharePhase.CHOOSE, error = if (ok) null else getString(R.string.summary_err_no_voice))
         if (ok) toast(getString(R.string.summary_reading_full))
     }

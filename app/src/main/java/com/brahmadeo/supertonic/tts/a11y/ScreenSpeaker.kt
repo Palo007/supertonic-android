@@ -12,6 +12,7 @@ import com.brahmadeo.supertonic.tts.service.IPlaybackListener
 import com.brahmadeo.supertonic.tts.service.IPlaybackService
 import com.brahmadeo.supertonic.tts.service.PlaybackService
 import com.brahmadeo.supertonic.tts.utils.AssetManager
+import com.brahmadeo.supertonic.tts.utils.HistoryManager
 import com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils
 import com.brahmadeo.supertonic.tts.utils.SpeechPlanner
 import com.brahmadeo.supertonic.tts.utils.TextNormalizer
@@ -149,11 +150,17 @@ class ScreenSpeaker(context: Context) {
         return Params(lang, stylePath, speed, steps)
     }
 
-    /** Returns false when the voice model is not downloaded yet. */
-    fun speak(text: String): Boolean {
+    /**
+     * Returns false when the voice model is not downloaded yet.
+     * [historySource] (e.g. "Summary") saves the text to History under that label; null skips History.
+     */
+    fun speak(text: String, historySource: String? = null): Boolean {
         val p = resolveParams() ?: return false
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return true
+        if (historySource != null) {
+            HistoryManager.saveItemAsync(ctx, trimmed, HistoryManager.currentVoiceLabel(ctx), historySource)
+        }
         // Same end guard as shared text: keeps the model from cutting the last word short.
         val body = if (p.lang.startsWith("ko") || trimmed.endsWith(" .")) trimmed else "$trimmed ."
         generation++
