@@ -21,7 +21,8 @@ enum class SummaryFailure {
     NO_API_KEY,        // no Gemini key saved in Settings
     BAD_API_KEY,       // HTTP 400 API_KEY_INVALID / 401 / 403
     QUOTA,             // HTTP 429 after retries and the model fallback
-    NETWORK,           // offline, DNS, timeout
+    NETWORK,           // offline, DNS, connection error
+    TIMEOUT,           // no model answered within the first-answer timeout
     NO_SUBTITLES,      // YouTube video has no caption track
     VIDEO_UNAVAILABLE, // private, age-restricted, login required, removed
     NO_TEXT,           // page/share had no readable text (or too short)

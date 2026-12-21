@@ -238,7 +238,18 @@
     <string name="summary_api_key_hide">Hide key</string>
     <string name="summary_api_key_link">Get a free key at aistudio.google.com/apikey</string>
     <string name="summary_default_style">Default summary style</string>
-    <string name="summary_model">Gemini model</string>
+    <string name="summary_model">Primary model</string>
+    <string name="summary_model_secondary">Backup model</string>
+    <string name="summary_models_refresh">Refresh model list</string>
+    <string name="summary_models_refreshing">Loading models…</string>
+    <string name="summary_models_refresh_failed">Could not load the model list. Check the API key and connection.</string>
+    <string name="summary_models_hint">Lite models are the fastest. The backup is used when the primary is busy, out of quota, or silent for longer than the timeout. A model that is out of quota is skipped until its quota resets.</string>
+    <string name="summary_timeout">Switch to backup after</string>
+    <string name="summary_timeout_value">%1$d s without an answer</string>
+    <string name="summary_fast_thinking">Fast mode (minimal thinking)</string>
+    <string name="summary_quota_used">Today: %1$d requests</string>
+    <string name="summary_quota_used_limit">Today: %1$d of %2$d requests</string>
+    <string name="summary_quota_blocked">Out of quota until %1$s</string>
     <string name="summary_privacy_note">Free tier: Google may use shared content to improve its models.</string>
     <string name="share_sheet_label">Supertonic</string>
     <string name="share_instant_label">Summarize &amp; read</string>
@@ -255,6 +266,7 @@
     <string name="summary_err_no_api_key">No Gemini API key. Add one in Supertonic Settings.</string>
     <string name="summary_err_bad_api_key">The Gemini API key was rejected. Check it in Supertonic Settings.</string>
     <string name="summary_err_quota">Gemini quota exceeded. Try again later.</string>
+    <string name="summary_err_timeout">Gemini did not answer in time. Try again, or raise the timeout in Settings.</string>
     <string name="summary_err_network">Network error. Check your connection.</string>
     <string name="summary_err_no_subtitles">This video has no subtitles to summarize.</string>
     <string name="summary_err_video_unavailable">This video is unavailable (private, removed, or restricted).</string>

@@ -3,13 +3,18 @@ package com.brahmadeo.supertonic.tts.summary
 import android.content.Context
 
 object SummaryPrefs {
-    const val DEFAULT_MODEL = "gemini-flash-latest"
-    const val FALLBACK_MODEL = "gemini-flash-lite-latest"
+    const val DEFAULT_MODEL = "gemini-3.1-flash-lite"
+    const val DEFAULT_SECONDARY = "gemini-3.5-flash-lite"
+    const val DEFAULT_TIMEOUT_SEC = 20
+    val TIMEOUT_CHOICES = listOf(10, 20, 30, 60, 120)
 
     private const val FILE = "SupertonicPrefs"
     private const val KEY_API = "summary_api_key"
     private const val KEY_STYLE = "summary_default_style"
     private const val KEY_MODEL = "summary_model"
+    private const val KEY_MODEL2 = "summary_model_secondary"
+    private const val KEY_TIMEOUT = "summary_first_token_timeout"
+    private const val KEY_FAST = "summary_fast_thinking"
     private const val KEY_LANGS = "summary_allowed_langs"
     private const val KEY_RESULT_MODE = "summary_result_mode"
     private const val KEY_OUT_LANG = "summary_output_lang"
@@ -28,6 +33,18 @@ object SummaryPrefs {
         val m = model.trim()
         p(ctx).edit().apply { if (m.isEmpty()) remove(KEY_MODEL) else putString(KEY_MODEL, m) }.apply()
     }
+
+    fun secondaryModel(ctx: Context): String =
+        p(ctx).getString(KEY_MODEL2, null)?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_SECONDARY
+    fun setSecondaryModel(ctx: Context, model: String) { p(ctx).edit().putString(KEY_MODEL2, model.trim()).apply() }
+
+    /** Seconds to wait for the first words from a model before switching to the other one. */
+    fun timeoutSec(ctx: Context): Int = p(ctx).getInt(KEY_TIMEOUT, DEFAULT_TIMEOUT_SEC).coerceIn(5, 300)
+    fun setTimeoutSec(ctx: Context, sec: Int) { p(ctx).edit().putInt(KEY_TIMEOUT, sec).apply() }
+
+    /** Ask thinking models to think as little as possible (faster, usually fine for summaries). */
+    fun fastThinking(ctx: Context): Boolean = p(ctx).getBoolean(KEY_FAST, true)
+    fun setFastThinking(ctx: Context, on: Boolean) { p(ctx).edit().putBoolean(KEY_FAST, on).apply() }
 
     /** Language used when the source language is not approved. Always one of [SummaryLanguages.all]. */
     fun fallbackLang(ctx: Context): String {

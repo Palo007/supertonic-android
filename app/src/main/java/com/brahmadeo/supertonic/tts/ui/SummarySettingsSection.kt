@@ -36,7 +36,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.brahmadeo.supertonic.tts.R
+import com.brahmadeo.supertonic.tts.summary.GeminiModels
+import com.brahmadeo.supertonic.tts.summary.QuotaTracker
 import com.brahmadeo.supertonic.tts.summary.SummaryPrefs
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
 import com.brahmadeo.supertonic.tts.summary.SummaryStyle
 
 @Composable
@@ -45,9 +51,14 @@ fun SummarySettingsSection() {
     var apiKey by remember { mutableStateOf(SummaryPrefs.apiKey(context) ?: "") }
     var showKey by remember { mutableStateOf(false) }
     var style by remember { mutableStateOf(SummaryPrefs.defaultStyle(context)) }
-    var model by remember {
-        mutableStateOf(SummaryPrefs.model(context).takeIf { it != SummaryPrefs.DEFAULT_MODEL } ?: "")
-    }
+    var model by remember { mutableStateOf(SummaryPrefs.model(context)) }
+    var model2 by remember { mutableStateOf(SummaryPrefs.secondaryModel(context)) }
+    var modelList by remember { mutableStateOf(GeminiModels.cached(context)) }
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshFailed by remember { mutableStateOf(false) }
+    var timeoutSec by remember { mutableStateOf(SummaryPrefs.timeoutSec(context)) }
+    var fast by remember { mutableStateOf(SummaryPrefs.fastThinking(context)) }
+    val scope = rememberCoroutineScope()
     var allowed by remember { mutableStateOf(SummaryPrefs.allowedLangs(context)) }
     var fallback by remember { mutableStateOf(SummaryPrefs.fallbackLang(context)) }
     var showLangDialog by remember { mutableStateOf(false) }
@@ -101,14 +112,68 @@ fun SummarySettingsSection() {
             }
         )
 
-        OutlinedTextField(
-            value = model,
-            onValueChange = { model = it; SummaryPrefs.setModel(context, it) },
-            label = { Text(stringResource(R.string.summary_model)) },
-            placeholder = { Text(SummaryPrefs.DEFAULT_MODEL) },
-            singleLine = true,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth()
+        val options = (modelList + model + model2).distinct()
+        DropdownSelector(
+            label = stringResource(R.string.summary_model),
+            options = options,
+            selectedOption = model,
+            onOptionSelected = { model = it; SummaryPrefs.setModel(context, it) }
+        )
+        QuotaLine(model)
+        DropdownSelector(
+            label = stringResource(R.string.summary_model_secondary),
+            options = options,
+            selectedOption = model2,
+            onOptionSelected = { model2 = it; SummaryPrefs.setSecondaryModel(context, it) }
+        )
+        QuotaLine(model2)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = when {
+                    refreshing -> stringResource(R.string.summary_models_refreshing)
+                    refreshFailed -> stringResource(R.string.summary_models_refresh_failed)
+                    else -> ""
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (refreshFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                enabled = !refreshing && apiKey.isNotBlank(),
+                onClick = {
+                    refreshing = true; refreshFailed = false
+                    scope.launch {
+                        val list = GeminiModels.refresh(context, apiKey.trim())
+                        refreshing = false
+                        if (list == null) refreshFailed = true else modelList = list
+                    }
+                }
+            ) { Text(stringResource(R.string.summary_models_refresh)) }
+        }
+
+        val timeoutLabels = SummaryPrefs.TIMEOUT_CHOICES.map { stringResource(R.string.summary_timeout_value, it) }
+        val timeoutChoices = (SummaryPrefs.TIMEOUT_CHOICES + timeoutSec).distinct().sorted()
+        val allTimeoutLabels = timeoutChoices.map { sec ->
+            timeoutLabels.getOrNull(SummaryPrefs.TIMEOUT_CHOICES.indexOf(sec)) ?: "$sec s"
+        }
+        DropdownSelector(
+            label = stringResource(R.string.summary_timeout),
+            options = allTimeoutLabels,
+            selectedOption = allTimeoutLabels[timeoutChoices.indexOf(timeoutSec)],
+            onOptionSelected = { sel ->
+                val idx = allTimeoutLabels.indexOf(sel)
+                if (idx >= 0) { timeoutSec = timeoutChoices[idx]; SummaryPrefs.setTimeoutSec(context, timeoutSec) }
+            }
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.summary_fast_thinking), style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f))
+            Switch(checked = fast, onCheckedChange = { fast = it; SummaryPrefs.setFastThinking(context, it) })
+        }
+        Text(
+            text = stringResource(R.string.summary_models_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         val allLangs = SummaryLanguages.all
@@ -205,4 +270,26 @@ fun SummarySettingsSection() {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+/** Today's local request count / learned limit / block for [model]. */
+@Composable
+private fun QuotaLine(model: String) {
+    val context = LocalContext.current
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(model) { while (true) { kotlinx.coroutines.delay(15_000); tick++ } }
+    val st = remember(model, tick) { QuotaTracker.status(context, model) }
+    val text = when {
+        st.blockedUntil != null -> stringResource(
+            R.string.summary_quota_blocked,
+            android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(st.blockedUntil))
+        )
+        st.dailyLimit != null -> stringResource(R.string.summary_quota_used_limit, st.usedToday, st.dailyLimit)
+        else -> stringResource(R.string.summary_quota_used, st.usedToday)
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (st.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }

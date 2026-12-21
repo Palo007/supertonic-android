@@ -2,7 +2,11 @@ package com.brahmadeo.supertonic.tts.summary
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -11,16 +15,29 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 object GeminiSummarizer {
     private const val TAG = "GeminiSummarizer"
     private const val MAX_INPUT_CHARS = 120_000
-    private const val BUDGET_MS = 150_000L
     private const val MAX_RETRY_DELAY_MS = 20_000L
-    private const val MAX_RETRIES = 2
+    /** After the first words arrived, a gap this long between chunks counts as a dead stream. */
+    private const val STALL_MS = 30_000L
 
-    private class Http(val code: Int, val body: String, val retryAfterMs: Long?)
+    /** Thinking levels we ask for in fast mode, most aggressive first. null = no thinkingConfig. */
+    private enum class Thinking { MINIMAL, LOW, BUDGET0, NONE }
+
+    /** Thinking setting known to be accepted per model (learned from 400s), for this process. */
+    private val thinkingMemo = java.util.concurrent.ConcurrentHashMap<String, Thinking>()
+
+    private sealed class Outcome {
+        class Ok(val text: String) : Outcome()
+        class Empty(val blocked: Boolean) : Outcome()
+        class Http(val code: Int, val body: String, val retryAfterMs: Long?) : Outcome()
+        object FirstAnswerTimeout : Outcome()
+        class Io(val e: IOException) : Outcome()
+    }
 
     suspend fun summarize(context: Context, source: SourceText, style: SummaryStyle, forcedLanguage: String? = null): String =
         withContext(Dispatchers.IO) {
@@ -29,67 +46,181 @@ object GeminiSummarizer {
             val text = truncate(source.text.trim())
             val fallback = SummaryLanguages.byCode(SummaryPrefs.fallbackLang(context)).englishName
             val allowedNames = SummaryLanguages.englishNames(SummaryPrefs.allowedLangs(context))
-            val body = buildBody(buildPrompt(style, source.kind, allowedNames, fallback, forcedLanguage), text)
-            val start = System.currentTimeMillis()
-            var model = SummaryPrefs.model(context)
-            var switched = false
-            var retries429 = 0
-            var retries5xx = 0
-            Log.d(TAG, "start model=$model chars=${text.length} style=${style.key}")
+            val prompt = buildPrompt(style, source.kind, allowedNames, fallback, forcedLanguage)
+            val firstAnswerMs = SummaryPrefs.timeoutSec(context) * 1000L
+            val fast = SummaryPrefs.fastThinking(context)
+            val models = QuotaTracker.order(context, listOf(SummaryPrefs.model(context), SummaryPrefs.secondaryModel(context)))
+            Log.d(TAG, "start order=$models chars=${text.length} style=${style.key} timeout=${firstAnswerMs}ms fast=$fast")
 
-            while (true) {
-                ensureActive()
-                if (System.currentTimeMillis() - start > BUDGET_MS) {
-                    throw SummaryException(SummaryFailure.NETWORK, "timeout budget exceeded")
-                }
-                val r = try {
-                    post(model, key, body)
-                } catch (e: IOException) {
-                    Log.d(TAG, "io error ${e.javaClass.simpleName}")
-                    throw SummaryException(SummaryFailure.NETWORK, e.message, e)
-                }
-                Log.d(TAG, "model=$model status=${r.code} len=${r.body.length}")
-                when {
-                    r.code in 200..299 -> return@withContext parse(r.body)
-                    r.code == 401 || r.code == 403 -> throw SummaryException(SummaryFailure.BAD_API_KEY)
-                    r.code == 400 && (r.body.contains("API_KEY_INVALID") || r.body.contains("API key not valid")) ->
-                        throw SummaryException(SummaryFailure.BAD_API_KEY)
-                    r.code == 429 -> {
-                        val perDay = r.body.contains("PerDay")
-                        val delayMs = r.retryAfterMs ?: retryDelayFromBody(r.body)
-                        if (!perDay && retries429 < MAX_RETRIES && (delayMs == null || delayMs <= MAX_RETRY_DELAY_MS)) {
-                            retries429++
-                            delay(jitter(delayMs ?: (1000L shl retries429)))
-                            continue
+            var lastFailure: SummaryException? = null
+            for ((i, model) in models.withIndex()) {
+                val isLast = i == models.lastIndex
+                var retries = 0
+                var thinking = if (fast) thinkingMemo[model] ?: savedThinking(context, model) ?: initialThinking(model) else Thinking.NONE
+                while (true) {
+                    ensureActive()
+                    // The last model gets more time: there is nothing left to switch to.
+                    val limitMs = if (isLast) maxOf(firstAnswerMs * 3, 60_000L) else firstAnswerMs
+                    val t0 = System.currentTimeMillis()
+                    val r = attempt(model, key, buildBody(prompt, text, thinking), limitMs)
+                    val dt = System.currentTimeMillis() - t0
+                    ensureActive()
+                    if (r is Outcome.Ok || r is Outcome.Empty || r is Outcome.FirstAnswerTimeout ||
+                        (r is Outcome.Http && r.code == 429)) QuotaTracker.recordRequest(context, model)
+                    when (r) {
+                        is Outcome.Ok -> {
+                            Log.d(TAG, "ok model=$model thinking=$thinking ${dt}ms chars=${r.text.length}")
+                            if (fast && thinkingMemo[model] != thinking) {
+                                thinkingMemo[model] = thinking
+                                context.getSharedPreferences(MODELS_FILE, Context.MODE_PRIVATE).edit()
+                                    .putString("thinking_$model", thinking.name).apply()
+                            }
+                            return@withContext r.text
                         }
-                        if (!switched && model != SummaryPrefs.FALLBACK_MODEL) {
-                            switched = true; model = SummaryPrefs.FALLBACK_MODEL; retries429 = 0
-                            continue
+                        is Outcome.Empty -> {
+                            Log.d(TAG, "empty model=$model blocked=${r.blocked}")
+                            if (r.blocked) throw SummaryException(SummaryFailure.BLOCKED)
+                            lastFailure = SummaryException(SummaryFailure.EMPTY_RESPONSE)
                         }
-                        throw SummaryException(SummaryFailure.QUOTA)
+                        Outcome.FirstAnswerTimeout -> {
+                            Log.d(TAG, "no answer from $model within ${limitMs}ms, switching")
+                            lastFailure = SummaryException(SummaryFailure.TIMEOUT)
+                        }
+                        is Outcome.Io -> {
+                            Log.d(TAG, "io error model=$model ${r.e.javaClass.simpleName} after ${dt}ms")
+                            lastFailure = SummaryException(SummaryFailure.NETWORK, r.e.message, r.e)
+                            if (isLast && retries < 1) { retries++; delay(jitter(1500)); continue }
+                        }
+                        is Outcome.Http -> {
+                            Log.d(TAG, "model=$model status=${r.code} ${dt}ms")
+                            val c = r.code
+                            when {
+                                c == 401 || c == 403 -> throw SummaryException(SummaryFailure.BAD_API_KEY)
+                                c == 400 && (r.body.contains("API_KEY_INVALID") || r.body.contains("API key not valid")) ->
+                                    throw SummaryException(SummaryFailure.BAD_API_KEY)
+                                c == 400 && thinking != Thinking.NONE && r.body.contains("hinking") -> {
+                                    thinking = downgrade(thinking)
+                                    Log.d(TAG, "model=$model rejected thinking setting, now $thinking")
+                                    continue
+                                }
+                                c == 429 -> {
+                                    val perDay = r.body.contains("PerDay")
+                                    val delayMs = r.retryAfterMs ?: retryDelayFromBody(r.body)
+                                    val limit = if (perDay) dailyLimitFromBody(r.body) else null
+                                    QuotaTracker.recordQuotaHit(context, model, perDay, limit, delayMs)
+                                    lastFailure = SummaryException(SummaryFailure.QUOTA)
+                                    if (isLast && !perDay && retries < 1 && (delayMs ?: 0L) <= MAX_RETRY_DELAY_MS) {
+                                        retries++; delay(jitter(delayMs ?: 2000L)); continue
+                                    }
+                                }
+                                c == 404 -> lastFailure = SummaryException(SummaryFailure.UNKNOWN,
+                                    apiMessage(r.body).ifEmpty { "model not found: $model" })
+                                c == 408 || c in 500..599 -> {
+                                    lastFailure = SummaryException(SummaryFailure.UNKNOWN,
+                                        apiMessage(r.body).ifEmpty { "HTTP $c" })
+                                    if (isLast && retries < 1) { retries++; delay(jitter(2000)); continue }
+                                }
+                                else -> lastFailure = SummaryException(SummaryFailure.UNKNOWN, apiMessage(r.body).ifEmpty { "HTTP $c" })
+                            }
+                        }
                     }
-                    r.code == 404 -> {
-                        if (!switched && model != SummaryPrefs.FALLBACK_MODEL) {
-                            switched = true; model = SummaryPrefs.FALLBACK_MODEL
-                            continue
-                        }
-                        throw SummaryException(SummaryFailure.UNKNOWN, apiMessage(r.body).ifEmpty { "model not found: $model" })
-                    }
-                    r.code == 408 || r.code in 500..599 -> {
-                        if (retries5xx < 3) {
-                            val base = 1000L shl retries5xx
-                            retries5xx++
-                            delay(jitter(base))
-                            continue
-                        }
-                        throw SummaryException(SummaryFailure.UNKNOWN, "HTTP ${r.code}")
-                    }
-                    else -> throw SummaryException(SummaryFailure.UNKNOWN, apiMessage(r.body).ifEmpty { "HTTP ${r.code}" })
+                    break // try the next model
                 }
             }
-            @Suppress("UNREACHABLE_CODE")
-            error("unreachable")
+            throw lastFailure ?: SummaryException(SummaryFailure.UNKNOWN)
         }
+
+    private const val MODELS_FILE = "SummaryModels"
+
+    /** Thinking setting that last worked for [model], saved across app restarts. */
+    private fun savedThinking(ctx: Context, model: String): Thinking? =
+        ctx.getSharedPreferences(MODELS_FILE, Context.MODE_PRIVATE).getString("thinking_$model", null)
+            ?.let { n -> Thinking.entries.firstOrNull { it.name == n } }
+
+    private fun initialThinking(model: String): Thinking = when {
+        model.startsWith("gemini-2.5-pro") -> Thinking.NONE // cannot turn thinking off
+        model.startsWith("gemini-2.5") -> Thinking.BUDGET0
+        model.startsWith("gemini-2") || model.startsWith("gemini-1") -> Thinking.NONE
+        else -> Thinking.MINIMAL // gemini-3+ and the -latest aliases
+    }
+
+    private fun downgrade(t: Thinking): Thinking = when (t) {
+        Thinking.MINIMAL -> Thinking.LOW
+        else -> Thinking.NONE
+    }
+
+    /**
+     * One streaming request. Gives up with [Outcome.FirstAnswerTimeout] if no words arrive within
+     * [firstAnswerMs]; the connection is closed from a watchdog so the blocking read fails at once.
+     */
+    private suspend fun attempt(model: String, key: String, body: String, firstAnswerMs: Long): Outcome = coroutineScope {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/" +
+            java.net.URLEncoder.encode(model, "UTF-8") + ":streamGenerateContent?alt=sse")
+        val c = url.openConnection() as HttpURLConnection
+        val gotText = AtomicBoolean(false)
+        val timedOut = AtomicBoolean(false)
+        val done = AtomicBoolean(false)
+        val watchdog = launch(start = CoroutineStart.ATOMIC) {
+            try {
+                delay(firstAnswerMs)
+                if (!gotText.get()) { timedOut.set(true); runCatching { c.disconnect() } }
+                awaitCancellation()
+            } finally {
+                if (!done.get()) runCatching { c.disconnect() } // cancelled by the caller
+            }
+        }
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 15_000
+            c.readTimeout = (firstAnswerMs + STALL_MS).toInt()
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("x-goog-api-key", key)
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val text = c.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                val ra = c.getHeaderField("Retry-After")?.trim()?.toLongOrNull()?.let { it * 1000 }
+                return@coroutineScope Outcome.Http(code, text, ra)
+            }
+            val sb = StringBuilder()
+            var finish = ""
+            var blocked = false
+            c.inputStream.bufferedReader(Charsets.UTF_8).use { rd ->
+                while (true) {
+                    val line = rd.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val json = try { JSONObject(line.substring(5).trim()) } catch (e: Exception) { continue }
+                    json.optJSONObject("error")?.let { err ->
+                        return@coroutineScope Outcome.Http(err.optInt("code", 500), JSONObject().put("error", err).toString(), null)
+                    }
+                    if (json.optJSONObject("promptFeedback")?.has("blockReason") == true) blocked = true
+                    val cand = json.optJSONArray("candidates")?.optJSONObject(0) ?: continue
+                    cand.optString("finishReason").takeIf { it.isNotEmpty() }?.let { finish = it }
+                    val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: continue
+                    for (i in 0 until parts.length()) {
+                        val p = parts.optJSONObject(i) ?: continue
+                        if (p.optBoolean("thought", false)) continue
+                        val t = p.optString("text", "")
+                        if (t.isNotEmpty()) { sb.append(t); gotText.set(true) }
+                    }
+                }
+            }
+            if (finish == "MAX_TOKENS") Log.w(TAG, "summary truncated (MAX_TOKENS), chars=${sb.length}")
+            val out = clean(sb.toString())
+            if (out.isEmpty()) {
+                Outcome.Empty(blocked || finish in setOf("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST"))
+            } else {
+                Outcome.Ok(out)
+            }
+        } catch (e: IOException) {
+            if (timedOut.get()) Outcome.FirstAnswerTimeout else Outcome.Io(e)
+        } finally {
+            done.set(true)
+            watchdog.cancel()
+            runCatching { c.disconnect() }
+        }
+    }
 
     private fun jitter(ms: Long): Long = (ms * (0.75 + Random.nextDouble() * 0.5)).toLong()
 
@@ -100,36 +231,22 @@ object GeminiSummarizer {
         return if (idx > MAX_INPUT_CHARS / 2) cut.substring(0, idx + 1) else cut
     }
 
-    private fun buildBody(prompt: String, text: String): String {
+    private fun buildBody(prompt: String, text: String, thinking: Thinking): String {
         val escaped = text.replace("</source_text", "<\\/source_text")
         return JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
             .put("contents", JSONArray().put(JSONObject()
                 .put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", "<source_text>\n$escaped\n</source_text>")))))
-            .put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 32768))
+            .put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 32768).apply {
+                when (thinking) {
+                    Thinking.MINIMAL -> put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+                    Thinking.LOW -> put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
+                    Thinking.BUDGET0 -> put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    Thinking.NONE -> Unit
+                }
+            })
             .toString()
-    }
-
-    private fun post(model: String, key: String, body: String): Http {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${java.net.URLEncoder.encode(model, "UTF-8")}:generateContent")
-        val c = url.openConnection() as HttpURLConnection
-        try {
-            c.requestMethod = "POST"
-            c.connectTimeout = 15_000
-            c.readTimeout = 90_000
-            c.doOutput = true
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("x-goog-api-key", key)
-            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = c.responseCode
-            val stream = if (code in 200..299) c.inputStream else c.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            val ra = c.getHeaderField("Retry-After")?.trim()?.toLongOrNull()?.let { it * 1000 }
-            return Http(code, text, ra)
-        } finally {
-            c.disconnect()
-        }
     }
 
     private fun retryDelayFromBody(body: String): Long? = try {
@@ -144,43 +261,32 @@ object GeminiSummarizer {
         out
     } catch (e: Exception) { null }
 
+    /**
+     * Daily request limit from a 429 body. Prefers a PerDay violation's quotaValue; falls back to
+     * "limit: N" in the message only when the message names exactly one limit.
+     */
+    private fun dailyLimitFromBody(body: String): Int? = try {
+        val err = JSONObject(body).optJSONObject("error")
+        var out: Int? = null
+        val details = err?.optJSONArray("details")
+        if (details != null) for (i in 0 until details.length()) {
+            val v = details.optJSONObject(i)?.optJSONArray("violations") ?: continue
+            for (j in 0 until v.length()) {
+                val o = v.optJSONObject(j) ?: continue
+                if (o.optString("quotaId").contains("PerDay")) {
+                    o.optString("quotaValue").toIntOrNull()?.let { out = it }
+                }
+            }
+        }
+        out ?: Regex("limit: (\\d+)").findAll(err?.optString("message") ?: "").toList()
+            .takeIf { it.size == 1 }?.first()?.groupValues?.get(1)?.toIntOrNull()
+    } catch (e: Exception) { null }
+
     private fun errorMessage(body: String): String = try {
         JSONObject(body).optJSONObject("error")?.optString("message", "") ?: ""
     } catch (e: Exception) { "" }
 
-    private fun apiMessage(body: String): String = errorMessage(body).trim().take(200)
-
-    private fun parse(body: String): String {
-        val root = try { JSONObject(body) } catch (e: Exception) {
-            throw SummaryException(SummaryFailure.UNKNOWN, "bad response", e)
-        }
-        val cands = root.optJSONArray("candidates")
-        if (cands == null || cands.length() == 0) {
-            if (root.optJSONObject("promptFeedback")?.has("blockReason") == true) {
-                throw SummaryException(SummaryFailure.BLOCKED)
-            }
-            throw SummaryException(SummaryFailure.EMPTY_RESPONSE)
-        }
-        val cand = cands.getJSONObject(0)
-        val parts = cand.optJSONObject("content")?.optJSONArray("parts")
-        val sb = StringBuilder()
-        if (parts != null) for (i in 0 until parts.length()) {
-            val p = parts.optJSONObject(i) ?: continue
-            if (p.optBoolean("thought", false)) continue
-            sb.append(p.optString("text", ""))
-        }
-        val out = clean(sb.toString())
-        val finish = cand.optString("finishReason")
-        if (out.isNotEmpty() && finish == "MAX_TOKENS") Log.w(TAG, "summary truncated (MAX_TOKENS), chars=${out.length}")
-        if (out.isEmpty()) {
-            when (finish) {
-                "SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST" -> throw SummaryException(SummaryFailure.BLOCKED)
-            }
-            throw SummaryException(SummaryFailure.EMPTY_RESPONSE)
-        }
-        Log.d(TAG, "summary chars=${out.length}")
-        return out
-    }
+    private fun apiMessage(body: String, max: Int = 200): String = errorMessage(body).trim().take(max)
 
     /** Strip markdown leftovers so TTS doesn't read symbols. Keeps "\n\n" paragraph breaks. */
     internal fun clean(raw: String): String {

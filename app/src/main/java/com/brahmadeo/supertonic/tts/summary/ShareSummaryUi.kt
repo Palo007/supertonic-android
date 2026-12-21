@@ -59,6 +59,7 @@ private fun failureBase(ctx: Context, e: SummaryException): String = ctx.getStri
         SummaryFailure.BAD_API_KEY -> R.string.summary_err_bad_api_key
         SummaryFailure.QUOTA -> R.string.summary_err_quota
         SummaryFailure.NETWORK -> R.string.summary_err_network
+        SummaryFailure.TIMEOUT -> R.string.summary_err_timeout
         SummaryFailure.NO_SUBTITLES -> R.string.summary_err_no_subtitles
         SummaryFailure.VIDEO_UNAVAILABLE -> R.string.summary_err_video_unavailable
         SummaryFailure.NO_TEXT -> R.string.summary_err_no_text
