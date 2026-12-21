@@ -2,7 +2,28 @@
 
 Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
-The fork is based on upstream version 3.3.7.
+The fork is based on upstream version 3.3.8.
+
+## v3.3.8-fork.1 — 2026-12-21
+
+The APK is a development build. It installs next to the original app and updates
+v3.3.7-fork.1 in place.
+
+### From upstream 3.3.8
+- **Correct language for the system voice**: apps that ask for a language with a
+  3-letter code now get the right one. For example, Estonian (`est`) was read as
+  Spanish before. Unsupported languages now fall back to English.
+- **ONNX Runtime 1.32** (the speech engine library). Measured on a phone against
+  the previous release: models load about 20% faster, and speech speed, start of
+  speech and resume are unchanged.
+- Build tool updates (Android NDK r30, newer OpenSSL used during the build).
+
+### Fixes in the fork
+- **Home screen**: Read and Summarize stay visible when Quick settings is expanded,
+  including with long texts. The text box fills the free space and scrolls inside.
+- **No pause after a short first sentence**: when a text starts with a short
+  sentence (for example a title), playback now waits just long enough before
+  starting, so speech flows without a gap after it.
 
 ## v3.3.7-fork.1 — 2026-12-21
 
