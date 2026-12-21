@@ -398,6 +398,8 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
                     if (gapFrames > 0) deliver(ByteArray(gapFrames * 2))
                 }
             }
+            // A stop during the last piece is not seen by the checks above.
+            if (SupertonicTTS.isCancelled()) success = false
             if (success) callback.done() else callback.error()
         } finally {
             // Isolation handled in SupertonicTTS
