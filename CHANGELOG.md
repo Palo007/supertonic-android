@@ -4,6 +4,15 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
+## Unreleased
+
+- **Fewer gaps with the V3 model**: later parts of a text are split while there is
+  too little audio ready. A very short title followed by a very long sentence can
+  still leave a gap of about 2 seconds.
+- **Pause during the last words** now stays paused.
+- **Queue**: moving to the next item no longer blocks the app's interface.
+- **System voice**: a stopped request is now reported as stopped, not finished.
+
 ## v3.3.8-fork.1 — 2026-12-21
 
 The APK is a development build. It installs next to the original app and updates
