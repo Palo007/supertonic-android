@@ -1,3 +1,26 @@
+## About this fork
+
+This is a fork of [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
+It adds AI summaries, a screen reader, faster playback and Slovak support on top of the original app.
+
+**[Download the latest fork APK](https://github.com/Palo007/supertonic-android/releases/latest)** (arm64).
+It installs next to the original app, so you can keep both.
+
+### What you get compared to the original app
+
+- **AI summaries read aloud.** Share a web page, YouTube video or text to Supertonic, or select text in any app, and hear a Short, Medium, Detailed or Key points summary. You can also read the full text without summarizing. Uses your own free Gemini API key.
+- **Fast, reliable summaries.** A summary takes about 2–3 seconds with the default models. You can pick a primary and a backup model and set a timeout. The app switches to the backup when the primary is slow, busy or out of quota, and it tracks each model's daily quota.
+- **Screen reader in Supertonic's voice.** An in-app Select to Speak: tap text on screen to hear it at the app's own speed. It starts from a Quick Settings tile and has an OCR fallback for apps that hide their text (such as X).
+- **Much faster start of speech.** Audio starts about 1 second after you press play, down from about 8. Resume is nearly instant, and queue transitions are smoother.
+- **Slovak, and mixed Slovak/English.** Full Slovak text normalization, plus language auto-detection for each sentence.
+- **Natural pauses and cleaner reading.** Pauses follow headings and paragraphs, with an adjustable sentence gap. Markdown, code and tables are not read aloud, and English numbers are read more naturally.
+- **Redesigned home and settings.** Read and Summarize in one place, quick voice and speed controls, and grouped settings pages.
+- **Complete history.** Summaries, shared text and screen-reader reads are saved to History along with editor text, labelled by source.
+
+See [CHANGELOG.md](CHANGELOG.md) for details. The original README follows.
+
+---
+
 ## Get Supertonic for Android
 
 Supertonic is a Text-to-Speech (TTS) engine available across multiple platforms. This repository is for the Systemwide TTS implementation on Android specifically, supporting most/all `ARM` ABIs on Play Store and GitHub releases APKs. On F-Droid release currently only `arm64-v8a` is implemented. 
