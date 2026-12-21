@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -256,94 +257,57 @@ fun MainScreen(
                 .imePadding()
                 .navigationBarsPadding()
         ) {
-            // Top: input + actions (scrolls, takes remaining space)
-            Column(
+            // Top: the input fills the remaining space and scrolls inside itself.
+            var isFocused by remember { mutableStateOf(false) }
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp)
             ) {
-                var isFocused by remember { mutableStateOf(false) }
-                var isTextExpanded by remember { mutableStateOf(true) }
-                var lineCount by remember { mutableIntStateOf(0) }
-
-                LaunchedEffect(inputText) {
-                    if (inputText.length > 500 && !isFocused) {
-                        isTextExpanded = false
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box {
-                        Text(
-                            text = inputText,
-                            style = LocalTextStyle.current,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(0.dp)
-                                .alpha(0f),
-                            onTextLayout = { lineCount = it.lineCount }
-                        )
-
-                        OutlinedTextField(
-                            value = inputText,
-                            onValueChange = onInputTextChange,
-                            placeholder = {
-                                if (!isFocused) {
-                                    Text(placeholderText)
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = onInputTextChange,
+                    placeholder = {
+                        if (!isFocused) {
+                            Text(placeholderText)
+                        }
+                    },
+                    label = { Text(stringResource(AppR.string.input_label)) },
+                    trailingIcon = {
+                        Row {
+                            IconButton(onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val pasted = cm?.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(context)
+                                    ?.toString()
+                                if (!pasted.isNullOrEmpty()) onInputTextChange(inputText + pasted)
+                            }) {
+                                Icon(Icons.Default.ContentPaste, contentDescription = stringResource(AppR.string.home_paste))
+                            }
+                            if (inputText.isNotEmpty()) {
+                                IconButton(onClick = { onInputTextChange("") }) {
+                                    Icon(Icons.Default.Close, contentDescription = stringResource(AppR.string.home_clear))
                                 }
-                            },
-                            label = { Text(stringResource(AppR.string.input_label)) },
-                            trailingIcon = {
-                                Row {
-                                    IconButton(onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        val pasted = cm?.primaryClip
-                                            ?.takeIf { it.itemCount > 0 }
-                                            ?.getItemAt(0)
-                                            ?.coerceToText(context)
-                                            ?.toString()
-                                        if (!pasted.isNullOrEmpty()) onInputTextChange(inputText + pasted)
-                                    }) {
-                                        Icon(Icons.Default.ContentPaste, contentDescription = stringResource(AppR.string.home_paste))
-                                    }
-                                    if (inputText.isNotEmpty()) {
-                                        IconButton(onClick = { onInputTextChange("") }) {
-                                            Icon(Icons.Default.Close, contentDescription = stringResource(AppR.string.home_clear))
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(
-                                    if (isTextExpanded) Modifier.heightIn(min = 200.dp, max = 320.dp)
-                                    else Modifier.heightIn(max = 130.dp)
-                                )
-                                .onFocusChanged {
-                                    isFocused = it.isFocused
-                                    if (it.isFocused) isTextExpanded = true
-                                },
-                            maxLines = if (isTextExpanded) 30 else 5,
-                            shape = MaterialTheme.shapes.large
-                        )
-                    }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onFocusChanged { isFocused = it.isFocused },
+                    shape = MaterialTheme.shapes.large
+                )
+            }
 
-                    if (lineCount > 5) {
-                        Text(
-                            text = if (isTextExpanded) "Show less" else "Show more (${lineCount - 5} more lines)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .align(Alignment.End)
-                                .padding(end = 8.dp)
-                                .clickable { isTextExpanded = !isTextExpanded }
-                        )
-                    }
-                }
-
+            // Actions stay pinned under the input, so they are never pushed off screen.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 SummaryActionRow(
                     inputText = inputText,
                     onRead = onSynthesizeClick,
@@ -415,7 +379,8 @@ fun MainScreen(
                         if (quickExpanded) {
                             Column(
                                 modifier = Modifier
-                                    .heightIn(max = 380.dp)
+                                    // At most ~35% of the screen, so the input keeps room on small screens.
+                                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.35f).dp)
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
