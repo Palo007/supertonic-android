@@ -10,6 +10,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import java.security.MessageDigest
 import kotlin.time.Duration.Companion.seconds
 
 /** The voice models, "v1" (English only, faster) and "v3" (all languages), each in its own folder under filesDir. */
@@ -85,9 +86,12 @@ object AssetManager {
      * The main network of v3, compressed to int8: the same sound, about twice as fast, a quarter of the size.
      * The other parts stay as published: compressing them brings no speed, and an int8 vocoder garbles the speech.
      */
-    private const val V3_NETWORK_URL =
+    private val V3_NETWORK_URLS = listOf(
+        "https://github.com/Palo007/supertonic-android/releases/download/model-v3-int8/supertonic-3-vector-estimator-int8.onnx",
         "https://huggingface.co/soniqo/Supertonic-3-ONNX-INT8/resolve/11f5965fd0bc7dfb191a16d83772fc658a3c03d8/onnx/vector_estimator.onnx"
+    )
     private const val V3_NETWORK_SIZE = 65_360_765L
+    private const val V3_NETWORK_SHA256 = "23a2100f2984e0af8705a99664eded73979b6ef2398e8b28f3f65afe5b856846"
     private const val NETWORK_FILE = "onnx/vector_estimator.onnx"
 
     private val MODEL_FILES = listOf(
@@ -124,8 +128,8 @@ object AssetManager {
      * [onProgress] gets the status, the fraction, the bytes done and the bytes in total.
      */
     suspend fun download(context: Context, version: String, onProgress: (String, Float, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
-        fun url(relativePath: String) =
-            if (version == "v3" && relativePath == NETWORK_FILE) V3_NETWORK_URL else "${BASE_URLS.getValue(version)}/$relativePath"
+        fun isV3Network(relativePath: String) = version == "v3" && relativePath == NETWORK_FILE
+        fun url(relativePath: String) = "${BASE_URLS.getValue(version)}/$relativePath"
         val baseDir = File(context.filesDir, version)
 
         fun isDone(relativePath: String, file: File) = file.length() > 0 && !isOldNetwork(version, relativePath, file)
@@ -136,7 +140,11 @@ object AssetManager {
         MODEL_FILES.forEachIndexed { index, relativePath ->
             onProgress("Probing assets (${index + 1}/${MODEL_FILES.size})", 0f, 0, 0)
             val targetFile = File(baseDir, relativePath)
-            totalBytes += if (isDone(relativePath, targetFile)) targetFile.length() else probeFileSize(url(relativePath))
+            totalBytes += when {
+                isDone(relativePath, targetFile) -> targetFile.length()
+                isV3Network(relativePath) -> V3_NETWORK_SIZE
+                else -> probeFileSize(url(relativePath))
+            }
         }
         Log.d(TAG, "Pre-computed total size: $totalBytes bytes")
 
@@ -153,7 +161,9 @@ object AssetManager {
                 report(status, doneBytes)
                 targetFile.parentFile?.mkdirs()
                 var lastUpdate = 0L
-                downloadFile(url(relativePath), targetFile) { fileBytes ->
+                val isNetwork = isV3Network(relativePath)
+                val urls = if (isNetwork) V3_NETWORK_URLS else listOf(url(relativePath))
+                downloadFile(urls, targetFile, V3_NETWORK_SHA256.takeIf { isNetwork }) { fileBytes ->
                     val now = System.currentTimeMillis()
                     if (now - lastUpdate > PROGRESS_INTERVAL_MS) {
                         lastUpdate = now
@@ -181,12 +191,24 @@ object AssetManager {
             ?: conn.contentLengthLong.coerceAtLeast(0)
     }
 
-    /** Downloads to a part file first and continues it after a failure. [onProgress] gets the bytes of this file so far. */
-    private suspend fun downloadFile(url: String, targetFile: File, onProgress: (Long) -> Unit) {
-        // The commit in the name keeps a part from being continued with another commit's file.
-        val commit = url.substringAfter("/resolve/").take(8)
-        val partFile = File(targetFile.parent, "${targetFile.name}.$commit.part")
+    /**
+     * Downloads to a part file first and continues it after a failure. [urls] are copies of the same file: the next
+     * one is used when one fails or, with [sha256], delivers a damaged file. [onProgress] gets the bytes of this file so far.
+     */
+    internal suspend fun downloadFile(urls: List<String>, targetFile: File, sha256: String?, onProgress: (Long) -> Unit) {
+        // The hash or commit in the name keeps a part from being continued with another version of the file.
+        val id = (sha256 ?: urls.first().substringAfter("/resolve/")).take(8)
+        val partFile = File(targetFile.parent, "${targetFile.name}.$id.part")
+        for (url in urls) {
+            try {
+                return downloadFile(url, partFile, targetFile, sha256, onProgress)
+            } catch (e: IOException) {
+                if (url == urls.last()) throw e
+            }
+        }
+    }
 
+    private suspend fun downloadFile(url: String, partFile: File, targetFile: File, sha256: String?, onProgress: (Long) -> Unit) {
         get(url, { partFile.length().takeIf { it > 0 }?.let { "bytes=$it-" } }) { conn ->
             if (conn.responseCode == 416) {
                 partFile.delete()
@@ -205,10 +227,20 @@ object AssetManager {
                     }
                 }
             }
+            if (sha256 != null && sha256Of(partFile) != sha256) {
+                partFile.delete()
+                throw IOException("Damaged file from $url")
+            }
             if (!partFile.renameTo(targetFile)) {
                 throw IOException("Failed to rename ${partFile.name} to ${targetFile.absolutePath}")
             }
         }
+    }
+
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.forEachBlock(BUFFER_SIZE) { bytes, size -> digest.update(bytes, 0, size) }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** GET with up to [MAX_RETRIES] attempts. [range] is asked again before each one, as a part file may have grown. */
