@@ -4,6 +4,12 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
+## v4.0.1-fork.1 — 2026-12-22
+
+- **Safer download of the V3 model**: the small V3 file now comes from this fork's own
+  GitHub page. If that fails, the app uses the original source on Hugging Face.
+- The file is checked after the download, so a damaged file is never used.
+
 ## v4.0.0-fork.1 — 2026-12-22
 
 A leaner and faster version. The code, libraries and models were reviewed line by line:
