@@ -74,8 +74,6 @@ fun SummaryActionRow(
     inputText: String,
     onRead: () -> Unit,
     readLabel: String,
-    readEnabled: Boolean,
-    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val controller = rememberInAppSummaryController()
@@ -96,17 +94,14 @@ fun SummaryActionRow(
     }
 
     val failure = controller.errorFailure
+    val keyFailure = failure == SummaryFailure.NO_API_KEY || failure == SummaryFailure.BAD_API_KEY
     LaunchedEffect(failure, controller.error) {
-        if (controller.error != null &&
-            (failure == SummaryFailure.NO_API_KEY || failure == SummaryFailure.BAD_API_KEY)
-        ) showKeyDialog = true
+        if (controller.error != null && keyFailure) showKeyDialog = true
     }
 
-    val keyFailure = failure == SummaryFailure.NO_API_KEY || failure == SummaryFailure.BAD_API_KEY
-
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onRead, enabled = readEnabled, modifier = Modifier.weight(1f)) {
+            Button(onClick = onRead, modifier = Modifier.weight(1f)) {
                 Text("▶ $readLabel", maxLines = 1)
             }
             FilledTonalButton(
@@ -119,7 +114,7 @@ fun SummaryActionRow(
         }
 
         // Option chips
-        val allowed = remember { SummaryPrefs.allowedLangs(context) + SummaryPrefs.fallbackLang(context) }
+        val allowed = remember { SummaryPrefs.allowedLangs(context) }
         val langs = SummaryLanguages.all.filter { it.code in allowed }
         val sameText = stringResource(R.string.sumrow_same_as_text)
         val styleLabel = stringResource(style.labelRes)
@@ -198,7 +193,7 @@ fun SummaryActionRow(
                     ) {
                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                         Text(stringResource(R.string.summary_working), Modifier.weight(1f))
-                        TextButton(onClick = { controller.cancel(); controller.dismiss() }) {
+                        TextButton(onClick = { controller.dismiss() }) {
                             Text(stringResource(R.string.summary_cancel))
                         }
                     }
@@ -295,47 +290,51 @@ private fun OptionChip(
     }
 }
 
+/** Gemini API key entry with show/hide and the link to get a key. */
+@Composable
+internal fun ApiKeyField(value: String, onValueChange: (String) -> Unit) {
+    val context = LocalContext.current
+    var showKey by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text(stringResource(R.string.summary_api_key)) },
+            singleLine = true,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showKey = !showKey }) {
+                    Icon(
+                        if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = stringResource(
+                            if (showKey) R.string.summary_api_key_hide else R.string.summary_api_key_show
+                        )
+                    )
+                }
+            },
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = stringResource(R.string.summary_api_key_link),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clickable {
+                val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try { context.startActivity(i) } catch (_: Exception) {}
+            },
+        )
+    }
+}
+
 @Composable
 private fun ApiKeyDialog(initial: String, onSave: (String) -> Unit, onCancel: () -> Unit) {
-    val context = LocalContext.current
     var key by remember { mutableStateOf(initial) }
-    var showKey by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(stringResource(R.string.sumrow_key_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = key,
-                    onValueChange = { key = it },
-                    label = { Text(stringResource(R.string.summary_api_key)) },
-                    singleLine = true,
-                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showKey = !showKey }) {
-                            Icon(
-                                if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = stringResource(
-                                    if (showKey) R.string.summary_api_key_hide else R.string.summary_api_key_show
-                                )
-                            )
-                        }
-                    },
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = stringResource(R.string.summary_api_key_link),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable {
-                        val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        try { context.startActivity(i) } catch (_: Exception) {}
-                    },
-                )
-            }
-        },
+        text = { ApiKeyField(key) { key = it } },
         confirmButton = {
             TextButton(onClick = { onSave(key.trim()) }, enabled = key.isNotBlank()) {
                 Text(stringResource(R.string.sumrow_save))

@@ -5,10 +5,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Connection
+import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
 
 /**
  * Fetches a YouTube transcript through the (unofficial) innertube player endpoint.
@@ -24,30 +25,28 @@ object YouTubeTranscript {
     private const val CLIENT_UA =
         "com.google.android.youtube/$CLIENT_VERSION (Linux; U; Android 14) gzip"
     private const val COOKIE = "CONSENT=YES+1; SOCS=CAI"
-    private const val TIMEOUT_MS = 15_000
+    /** For a whole request, connect and download together. */
+    private const val TIMEOUT_MS = 30_000
     private val ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
 
-    fun extractVideoId(url: String): String? {
-        val s = url.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
-        val uri = try { URI(s) } catch (e: Exception) { return null }
+    /** [url], which must carry its http(s) scheme, parsed if it points at YouTube. */
+    private fun youTubeUri(url: String): URI? {
+        val uri = try { URI(url.trim()) } catch (e: Exception) { return null }
         val host = uri.host?.lowercase() ?: return null
-        val segs = (uri.rawPath ?: "").split('/').filter { it.isNotEmpty() }
-        val id = when {
-            host == "youtu.be" -> segs.firstOrNull()
-            host == "youtube.com" || host.endsWith(".youtube.com") -> when (segs.firstOrNull()) {
-                "watch" -> queryParam(uri.rawQuery, "v")
-                "live", "embed", "v", "shorts" -> segs.getOrNull(1)
-                else -> segs.firstOrNull()?.takeIf { ID_REGEX.matches(it) }
-            }
-            else -> null
-        }
-        return id?.takeIf { ID_REGEX.matches(it) }
+        return uri.takeIf { host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") }
     }
 
-    fun isYouTubeUrl(url: String): Boolean {
-        val s = url.trim().let { if (it.startsWith("http")) it else "https://$it" }
-        val host = try { URI(s).host?.lowercase() } catch (e: Exception) { null } ?: return false
-        return host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+    fun isYouTubeUrl(url: String): Boolean = youTubeUri(url) != null
+
+    fun extractVideoId(url: String): String? {
+        val uri = youTubeUri(url) ?: return null
+        val segs = (uri.rawPath ?: "").split('/').filter { it.isNotEmpty() }
+        val id = if (uri.host.equals("youtu.be", ignoreCase = true)) segs.firstOrNull() else when (segs.firstOrNull()) {
+            "watch" -> queryParam(uri.rawQuery, "v")
+            "live", "embed", "v", "shorts" -> segs.getOrNull(1)
+            else -> segs.firstOrNull()
+        }
+        return id?.takeIf { ID_REGEX.matches(it) }
     }
 
     private fun queryParam(query: String?, name: String): String? =
@@ -66,7 +65,7 @@ object YouTubeTranscript {
                     .put("videoId", videoId)
                     .toString()
                 val player = JSONObject(
-                    http("https://www.youtube.com/youtubei/v1/player", body, CLIENT_UA)
+                    http("https://www.youtube.com/youtubei/v1/player", body)
                 )
 
                 val status = player.optJSONObject("playabilityStatus")
@@ -83,7 +82,7 @@ object YouTubeTranscript {
                 if (tracks.isEmpty()) throw SummaryException(SummaryFailure.NO_SUBTITLES)
 
                 val track = pickTrack(tracks, preferredLangs, originalLang(renderer, arr))
-                val json = http(withJson3(track.url), null, CLIENT_UA)
+                val json = http(withJson3(track.url), null)
                 val text = parseJson3(json)
                 if (text.isBlank()) throw SummaryException(SummaryFailure.NO_SUBTITLES)
                 text to title
@@ -164,49 +163,26 @@ object YouTubeTranscript {
     }
 
     private fun clean(raw: String): String {
-        var s = decodeEntities(raw)
+        var s = Parser.unescapeEntities(raw, false).replace('\u00A0', ' ') // \s skips U+00A0
         s = s.replace(Regex("\\[[^\\]]{1,40}\\]"), " ") // [Music], [Applause]
         s = s.replace(Regex("\\s+"), " ").trim()
         return s
     }
 
-    private fun decodeEntities(s: String): String {
-        if (!s.contains('&')) return s
-        return Regex("&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos|nbsp);").replace(s) { m ->
-            val e = m.groupValues[1]
-            when {
-                e == "amp" -> "&"
-                e == "lt" -> "<"
-                e == "gt" -> ">"
-                e == "quot" -> "\""
-                e == "apos" -> "'"
-                e == "nbsp" -> " "
-                e.startsWith("#x") -> e.substring(2).toIntOrNull(16)?.let { String(Character.toChars(it)) } ?: m.value
-                else -> e.substring(1).toIntOrNull()?.let { String(Character.toChars(it)) } ?: m.value
-            }
-        }
-    }
-
     /** GET, or POST json when [postBody] != null. Throws IOException on transport/HTTP failure. */
-    private fun http(url: String, postBody: String?, userAgent: String): String {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
-            conn.setRequestProperty("User-Agent", userAgent)
-            conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-            conn.setRequestProperty("Cookie", COOKIE)
-            if (postBody != null) {
-                conn.requestMethod = "POST"
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code")
-            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            conn.disconnect()
+    private fun http(url: String, postBody: String?): String {
+        val request = Jsoup.connect(url)
+            .userAgent(CLIENT_UA)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Cookie", COOKIE)
+            .timeout(TIMEOUT_MS)
+            .ignoreContentType(true)
+            .maxBodySize(0)
+        if (postBody != null) {
+            request.method(Connection.Method.POST)
+                .header("Content-Type", "application/json")
+                .requestBody(postBody)
         }
+        return request.execute().body()
     }
 }

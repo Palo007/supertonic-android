@@ -37,7 +37,6 @@ class ReaderOverlay(
 ) {
     interface Callbacks {
         fun onBubbleTap()
-        fun onBubbleLongPress()
         fun onTogglePause()
         fun onStop()
         fun onTap(x: Int, y: Int)
@@ -48,7 +47,6 @@ class ReaderOverlay(
     private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
     private val prefs = service.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE)
-    private val density = service.resources.displayMetrics.density
     private val slop = ViewConfiguration.get(service).scaledTouchSlop
     private val bubbleSize = dp(52)
 
@@ -60,7 +58,6 @@ class ReaderOverlay(
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var selectionView: SelectionLayer? = null
     private var bubbleAttached = false
-    private var selectionAttached = false
 
     private fun dp(v: Int): Int = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), service.resources.displayMetrics
@@ -119,7 +116,7 @@ class ReaderOverlay(
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         val pad = dp(12)
-        root.addView(icon, FrameLayout.LayoutParams(bubbleSize, bubbleSize).apply { })
+        root.addView(icon, FrameLayout.LayoutParams(bubbleSize, bubbleSize))
         icon.setPadding(pad, pad, pad, pad)
         bubbleIcon = icon
         root.setOnTouchListener(BubbleTouch())
@@ -159,7 +156,7 @@ class ReaderOverlay(
         private var longFired = false
         private val longPress = Runnable {
             longFired = true
-            if (active) callbacks.onStop() else callbacks.onBubbleLongPress()
+            if (active) callbacks.onStop() else callbacks.onWholeScreen()
         }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
@@ -242,7 +239,6 @@ class ReaderOverlay(
         }
         try {
             wm.addView(layer, lp)
-            selectionAttached = true
             selectionView = layer
         } catch (e: Exception) {
             Log.w(TAG, "showSelection failed", e)
@@ -253,11 +249,8 @@ class ReaderOverlay(
     fun hideSelection() {
         val v = selectionView ?: return
         selectionView = null
-        if (selectionAttached) {
-            selectionAttached = false
-            try { wm.removeViewImmediate(v) } catch (e: Exception) {
-                Log.w(TAG, "remove selection failed", e)
-            }
+        try { wm.removeViewImmediate(v) } catch (e: Exception) {
+            Log.w(TAG, "remove selection failed", e)
         }
         syncBubble()
     }
@@ -270,9 +263,8 @@ class ReaderOverlay(
     fun removeAll() {
         handler.removeCallbacksAndMessages(null)
         selectionView?.let { v ->
-            if (selectionAttached) try { wm.removeViewImmediate(v) } catch (_: Exception) {}
+            try { wm.removeViewImmediate(v) } catch (_: Exception) {}
         }
-        selectionAttached = false
         selectionView = null
         removeBubbleView()
         bubbleView = null

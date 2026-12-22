@@ -1,7 +1,7 @@
 package com.brahmadeo.supertonic.tts.summary
 
 import android.content.Context
-import com.brahmadeo.supertonic.tts.utils.EbookParser
+import com.brahmadeo.supertonic.tts.utils.WebPageText
 import org.jsoup.HttpStatusException
 import java.io.IOException
 
@@ -32,7 +32,7 @@ object SourceFetcher {
         }
 
         val text = try {
-            EbookParser(context).extractWebpageText(url)
+            WebPageText.extract(url)
         } catch (e: HttpStatusException) {
             throw SummaryException(SummaryFailure.NO_TEXT, "HTTP ${e.statusCode}", e)
         } catch (e: IOException) {

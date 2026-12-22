@@ -69,7 +69,6 @@ class ShareSummaryActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        job?.cancel()
         // Do not release the speaker: reading must continue.
         val speaker = SummaryReader.speaker(this)
         if (speaker.onStateChanged === stateListener) speaker.onStateChanged = null
@@ -127,7 +126,7 @@ class ShareSummaryActivity : ComponentActivity() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    val se = e as? SummaryException ?: SummaryException(SummaryFailure.UNKNOWN, e.message, e)
+                    val se = e.asSummaryException()
                     toast(failureMessage(this@ShareSummaryActivity, se), long = true)
                     if (se.failure == SummaryFailure.NO_API_KEY || se.failure == SummaryFailure.BAD_API_KEY) {
                         startActivity(Intent(this@ShareSummaryActivity, MainActivity::class.java)
@@ -147,7 +146,7 @@ class ShareSummaryActivity : ComponentActivity() {
         return s
     }
 
-    private fun summarizeSheet(style: SummaryStyle) = runSheet { 
+    private fun summarizeSheet(style: SummaryStyle) = runSheet {
         val summary = GeminiSummarizer.summarize(this, ensureSource(), style)
         val ok = SummaryReader.speaker(this).speak(summary, getString(R.string.history_source_summary))
         ui = ui.copy(phase = SharePhase.DONE, summary = summary, error = if (ok) null else getString(R.string.summary_err_no_voice))
@@ -168,7 +167,7 @@ class ShareSummaryActivity : ComponentActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val se = e as? SummaryException ?: SummaryException(SummaryFailure.UNKNOWN, e.message, e)
+                val se = e.asSummaryException()
                 ui = ui.copy(phase = if (ui.summary != null) SharePhase.DONE else SharePhase.CHOOSE, error = failureMessage(this@ShareSummaryActivity, se))
             }
         }
@@ -196,7 +195,7 @@ class ShareSummaryActivity : ComponentActivity() {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, capText(text ?: shared))
                 // Only skip URL fetching when the text is already the fetched/summarized text.
-                if (prefetched && text != null) putExtra(EXTRA_PREFETCHED, true)
+                if (prefetched && text != null) putExtra(MainActivity.EXTRA_PREFETCHED, true)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             })
             finish()
@@ -206,20 +205,12 @@ class ShareSummaryActivity : ComponentActivity() {
         }
     }
 
-    /** Caps [text] at MAX_TEXT chars, cutting at a sentence end in the last 2000 chars when possible. */
-    private fun capText(text: String): String {
-        if (text.length <= MAX_TEXT) return text
-        val window = text.substring(0, MAX_TEXT)
-        val from = MAX_TEXT - 2_000
-        val end = listOf(". ", "! ", "? ", "\n").maxOf { window.lastIndexOf(it) }
-        return if (end >= from) window.substring(0, end + 1) else window
-    }
+    private fun capText(text: String): String = cutAtSentence(text, MAX_TEXT, 2_000)
 
     private fun toast(msg: String, long: Boolean = false) =
         Toast.makeText(applicationContext, msg, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 
     private companion object {
         const val MAX_TEXT = 150_000
-        const val EXTRA_PREFETCHED = "supertonic_prefetched" // MainActivity.EXTRA_PREFETCHED
     }
 }

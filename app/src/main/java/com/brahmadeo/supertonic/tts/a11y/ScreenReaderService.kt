@@ -1,8 +1,12 @@
 package com.brahmadeo.supertonic.tts.a11y
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.os.SystemClock
 import android.os.Build
 import android.os.Handler
@@ -42,30 +46,12 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         overlay = ov
         instance = this
         ReadScreenTileService.refresh(this)
-        publishShortcut()
+        publishShortcut(this)
         // The tile turned us on just now: go straight to the selection.
         val requested = startRequestedAt
         startRequestedAt = 0L
         if (requested != 0L && SystemClock.elapsedRealtime() - requested < START_REQUEST_TTL_MS) {
             handler.postDelayed({ startSelection() }, SHADE_DELAY_MS)
-        }
-    }
-
-    /** "Read screen" in the app icon's long-press menu, also usable by launchers and KeyMapper. */
-    private fun publishShortcut() {
-        if (Build.VERSION.SDK_INT < 25) return
-        try {
-            val sm = getSystemService(android.content.pm.ShortcutManager::class.java) ?: return
-            val shortcut = android.content.pm.ShortcutInfo.Builder(this, "read_screen")
-                .setShortLabel(getString(R.string.screen_reader_tile_label))
-                .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_shortcut_read_screen))
-                .setIntent(Intent(this, ReadScreenActivity::class.java).setAction(Intent.ACTION_VIEW))
-                .build()
-            // pushDynamicShortcut is not rate-limited for background callers like us.
-            if (Build.VERSION.SDK_INT >= 30) sm.pushDynamicShortcut(shortcut)
-            else sm.addDynamicShortcuts(listOf(shortcut))
-        } catch (e: Exception) {
-            Log.w(TAG, "publish shortcut failed", e)
         }
     }
 
@@ -132,8 +118,6 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
     override fun onBubbleTap() { startSelection() }
 
-    override fun onBubbleLongPress() { readWholeScreen() }
-
     override fun onTogglePause() { speaker?.togglePause() }
 
     override fun onStop() { speaker?.stop() }
@@ -146,7 +130,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         readAfterHide { ScreenTextLayout.inArea(it, box) }
     }
 
-    override fun onWholeScreen() { readWholeScreen() }
+    override fun onWholeScreen() = readAfterHide { it }
 
     // ----- actions
 
@@ -182,10 +166,6 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         false
     }
 
-    private fun readWholeScreen() {
-        readAfterHide { it }
-    }
-
     /** Hides the selection layer, waits for it to disappear, then reads the chosen blocks. */
     private fun readAfterHide(select: (List<TextBlock>) -> List<TextBlock>) {
         if (!busy.compareAndSet(false, true)) return
@@ -217,37 +197,27 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
             if (attempt > 0) {
                 try { Thread.sleep(COLLECT_RETRY_MS) } catch (_: InterruptedException) { return text }
             }
-            val blocks = try {
-                ScreenTextCollector.collect(this)
-            } catch (e: Exception) {
-                Log.w(TAG, "collect failed", e)
-                emptyList()
-            }
+            val blocks = ScreenTextCollector.collect(this)
             treeChars = blocks.sumOf { it.text.length }
-            text = try { ScreenTextLayout.join(select(blocks)) } catch (_: Exception) { "" }
+            text = ScreenTextLayout.join(select(blocks))
             if (text.isNotBlank() && blocks.size >= SPARSE_BLOCKS) break
         }
-        var ocrUsed = false
-        if (treeChars < SPARSE_TREE_CHARS) {
-            // The app draws its text without exposing it (X/Twitter): read the screenshot instead.
-            // Same selection (point / area / whole screen) is applied to the OCR lines.
-            try { Thread.sleep(OCR_EXTRA_DELAY_MS) } catch (_: InterruptedException) { return text }
-            val ocr = ScreenOcr.recognize(this)
-            val ocrText = try { ScreenTextLayout.join(select(ocr)) } catch (_: Exception) { "" }
-            if (ocrText.isNotBlank()) { text = ocrText; ocrUsed = true }
-            Log.i(TAG, "treeChars=$treeChars ocrRan=true ocrBlocks=${ocr.size} ocrUsed=$ocrUsed")
-        } else {
+        if (treeChars >= SPARSE_TREE_CHARS) {
             Log.i(TAG, "treeChars=$treeChars ocrRan=false")
+            return text
         }
-        return text
+        // The app draws its text without exposing it (X/Twitter): read the screenshot instead.
+        // Same selection (point / area / whole screen) is applied to the OCR lines.
+        try { Thread.sleep(OCR_EXTRA_DELAY_MS) } catch (_: InterruptedException) { return text }
+        val ocr = ScreenOcr.recognize(this)
+        Log.i(TAG, "treeChars=$treeChars ocrRan=true ocrBlocks=${ocr.size}")
+        return ScreenTextLayout.join(select(ocr)).ifBlank { text }
     }
 
     /** Wakes up the browser's accessibility tree while the user is still choosing what to read. */
     private fun primeTree() {
         try {
-            executor.execute {
-                try { ScreenTextCollector.collect(this) } catch (_: Exception) { }
-            }
+            executor.execute { ScreenTextCollector.collect(this) }
         } catch (_: Exception) { }
     }
 
@@ -288,5 +258,26 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
         /** Set by the tile when it turns the service on; the service then starts a selection. */
         @Volatile var startRequestedAt = 0L
+
+        /**
+         * "Read screen" in the app icon's long-press menu, also usable by launchers and KeyMapper.
+         * Its job is to turn the service on, so MainActivity publishes it too.
+         */
+        fun publishShortcut(context: Context) {
+            if (Build.VERSION.SDK_INT < 25) return
+            try {
+                val sm = context.getSystemService(ShortcutManager::class.java) ?: return
+                val shortcut = ShortcutInfo.Builder(context, "read_screen")
+                    .setShortLabel(context.getString(R.string.screen_reader_tile_label))
+                    .setIcon(Icon.createWithResource(context, R.drawable.ic_shortcut_read_screen))
+                    .setIntent(Intent(context, ReadScreenActivity::class.java).setAction(Intent.ACTION_VIEW))
+                    .build()
+                // pushDynamicShortcut is not rate-limited for background callers like the service.
+                if (Build.VERSION.SDK_INT >= 30) sm.pushDynamicShortcut(shortcut)
+                else sm.addDynamicShortcuts(listOf(shortcut))
+            } catch (e: Exception) {
+                Log.w(TAG, "publish shortcut failed", e)
+            }
+        }
     }
 }

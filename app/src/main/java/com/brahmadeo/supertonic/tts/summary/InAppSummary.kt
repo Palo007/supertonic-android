@@ -41,9 +41,8 @@ class InAppSummaryController(appContext: Context, private val scope: CoroutineSc
 
     /** Re-attach our callback and resync [reading] from the speaker (call when the sheet shows). */
     fun syncReading() {
-        val speaker = SummaryReader.speaker(ctx)
-        speaker.onStateChanged = listener
-        reading = speaker.isActive
+        install()
+        reading = SummaryReader.speaker(ctx).isActive
     }
 
     fun hasApiKey(): Boolean = SummaryPrefs.apiKey(ctx) != null
@@ -65,10 +64,9 @@ class InAppSummaryController(appContext: Context, private val scope: CoroutineSc
                 if (options.mode == SummaryResultMode.READ_ALOUD) readSummary()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: SummaryException) {
-                fail(failureMessage(ctx, e), e.failure)
             } catch (e: Exception) {
-                fail(failureMessage(ctx, SummaryException(SummaryFailure.UNKNOWN, e.message, e)), SummaryFailure.UNKNOWN)
+                val se = e.asSummaryException()
+                fail(failureMessage(ctx, se), se.failure)
             }
         }
     }
@@ -77,12 +75,6 @@ class InAppSummaryController(appContext: Context, private val scope: CoroutineSc
         error = msg
         errorFailure = failure
         phase = if (summary != null) InAppPhase.DONE else InAppPhase.IDLE
-    }
-
-    fun cancel() {
-        job?.cancel()
-        job = null
-        phase = InAppPhase.IDLE
     }
 
     fun readSummary() {

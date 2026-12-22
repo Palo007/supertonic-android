@@ -6,8 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -17,9 +15,8 @@ import java.time.ZoneId
  */
 object GeminiModels {
     private const val TAG = "GeminiModels"
-    private const val FILE = "SummaryModels"
+    internal const val FILE = "SummaryModels"
     private const val KEY_LIST = "list"
-    private const val KEY_FETCHED = "fetched_at"
 
     val BUILTIN = listOf(
         "gemini-3.1-flash-lite",
@@ -51,38 +48,27 @@ object GeminiModels {
     /** Fetches the model list for [key] and caches it. Returns null on failure. */
     suspend fun refresh(ctx: Context, key: String): List<String>? = withContext(Dispatchers.IO) {
         try {
-            val out = ArrayList<String>()
-            var pageToken: String? = null
-            do {
-                val q = "pageSize=200" + (pageToken?.let { "&pageToken=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")
-                val c = URL("https://generativelanguage.googleapis.com/v1beta/models?$q").openConnection() as HttpURLConnection
-                val body = try {
-                    c.connectTimeout = 15_000
-                    c.readTimeout = 20_000
-                    c.setRequestProperty("x-goog-api-key", key)
-                    if (c.responseCode !in 200..299) {
-                        Log.d(TAG, "list failed HTTP ${c.responseCode}")
-                        return@withContext null
-                    }
-                    c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                } finally { c.disconnect() }
-                val root = JSONObject(body)
-                val models = root.optJSONArray("models") ?: JSONArray()
-                for (i in 0 until models.length()) {
-                    val m = models.optJSONObject(i) ?: continue
-                    val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
-                    val gen = (0 until methods.length()).any { methods.optString(it) == "generateContent" }
-                    val id = m.optString("name").removePrefix("models/")
-                    if (gen && id.startsWith("gemini") && !EXCLUDE.containsMatchIn(id)) out.add(id)
+            // 1000 is the largest page the API serves, far more than there are models: no paging.
+            val c = GeminiSummarizer.openGemini("models?pageSize=1000", key, 20_000)
+            val body = try {
+                if (c.responseCode !in 200..299) {
+                    Log.d(TAG, "list failed HTTP ${c.responseCode}")
+                    return@withContext null
                 }
-                pageToken = root.optString("nextPageToken").takeIf { it.isNotEmpty() }
-            } while (pageToken != null)
+                c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } finally { c.disconnect() }
+            val models = JSONObject(body).optJSONArray("models") ?: JSONArray()
+            val out = ArrayList<String>()
+            for (i in 0 until models.length()) {
+                val m = models.optJSONObject(i) ?: continue
+                val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
+                val gen = (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                val id = m.optString("name").removePrefix("models/")
+                if (gen && id.startsWith("gemini") && !EXCLUDE.containsMatchIn(id)) out.add(id)
+            }
             if (out.isEmpty()) return@withContext null
             val sorted = out.distinct().sortedWith(compareBy({ rank(it) }, { it }))
-            p(ctx).edit()
-                .putString(KEY_LIST, JSONArray(sorted).toString())
-                .putLong(KEY_FETCHED, System.currentTimeMillis())
-                .apply()
+            p(ctx).edit().putString(KEY_LIST, JSONArray(sorted).toString()).apply()
             sorted
         } catch (e: Exception) {
             Log.d(TAG, "list error ${e.javaClass.simpleName}")

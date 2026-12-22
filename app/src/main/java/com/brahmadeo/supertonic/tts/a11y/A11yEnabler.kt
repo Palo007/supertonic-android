@@ -2,6 +2,7 @@ package com.brahmadeo.supertonic.tts.a11y
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Settings
@@ -20,12 +21,13 @@ object A11yEnabler {
         context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun entries(cr: ContentResolver): List<String> =
+        Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            .orEmpty().split(':').filter { it.isNotBlank() }
+
     fun isEnabled(context: Context): Boolean {
-        val list = Settings.Secure.getString(
-            context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
         val me = component(context)
-        return list.split(':').any { ComponentName.unflattenFromString(it) == me }
+        return entries(context.contentResolver).any { ComponentName.unflattenFromString(it) == me }
     }
 
     /** Adds the service to the enabled list, keeping the others. Returns false without the permission. */
@@ -33,12 +35,8 @@ object A11yEnabler {
         if (!canEnable(context)) return false
         return try {
             val cr = context.contentResolver
-            val current = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-                .orEmpty()
-            val me = component(context)
-            val entries = current.split(':').filter { it.isNotBlank() }
-            if (entries.none { ComponentName.unflattenFromString(it) == me }) {
-                val updated = (entries + me.flattenToString()).joinToString(":")
+            if (!isEnabled(context)) {
+                val updated = (entries(cr) + component(context).flattenToString()).joinToString(":")
                 Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated)
             }
             Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)

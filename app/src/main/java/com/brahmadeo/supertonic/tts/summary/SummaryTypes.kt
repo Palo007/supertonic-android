@@ -19,7 +19,7 @@ data class SourceText(
 /** Why a summary could not be produced. The UI maps each reason to a user-facing message. */
 enum class SummaryFailure {
     NO_API_KEY,        // no Gemini key saved in Settings
-    BAD_API_KEY,       // HTTP 400 API_KEY_INVALID / 401 / 403
+    BAD_API_KEY,       // HTTP 401, 400 API_KEY_INVALID, or a 403 about the key
     QUOTA,             // HTTP 429 after retries and the model fallback
     NETWORK,           // offline, DNS, connection error
     TIMEOUT,           // no model answered within the first-answer timeout
@@ -36,3 +36,14 @@ class SummaryException(
     message: String? = null,
     cause: Throwable? = null,
 ) : Exception(message ?: failure.name, cause)
+
+fun Throwable.asSummaryException(): SummaryException =
+    this as? SummaryException ?: SummaryException(SummaryFailure.UNKNOWN, message, this)
+
+/** Caps [text] at [max] chars, cutting after a sentence end found in the last [window] chars if there is one. */
+internal fun cutAtSentence(text: String, max: Int, window: Int): String {
+    if (text.length <= max) return text
+    val cut = text.substring(0, max)
+    val end = listOf(". ", "! ", "? ", "\n", "。").maxOf { cut.lastIndexOf(it) }
+    return if (end >= max - window) cut.substring(0, end + 1) else cut
+}

@@ -9,6 +9,7 @@ object SummaryPrefs {
     val TIMEOUT_CHOICES = listOf(10, 20, 30, 60, 120)
 
     private const val FILE = "SupertonicPrefs"
+    private const val SECRETS = "Secrets"
     private const val KEY_API = "summary_api_key"
     private const val KEY_STYLE = "summary_default_style"
     private const val KEY_MODEL = "summary_model"
@@ -22,8 +23,31 @@ object SummaryPrefs {
 
     private fun p(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun apiKey(ctx: Context): String? = p(ctx).getString(KEY_API, null)?.trim()?.takeIf { it.isNotEmpty() }
-    fun setApiKey(ctx: Context, key: String) { p(ctx).edit().putString(KEY_API, key.trim()).apply() }
+    /** The key has its own file so that backups can leave it out. */
+    private fun secrets(ctx: Context) = ctx.getSharedPreferences(SECRETS, Context.MODE_PRIVATE)
+
+    /**
+     * Moves a key still stored in the old file. The old copy is removed only after the new one is
+     * on disk: a lost key cannot be recovered.
+     */
+    @Synchronized
+    fun apiKey(ctx: Context): String? {
+        var key = secrets(ctx).getString(KEY_API, null)
+        if (key == null) {
+            key = p(ctx).getString(KEY_API, null)
+            if (key != null && secrets(ctx).edit().putString(KEY_API, key).commit()) {
+                p(ctx).edit().remove(KEY_API).apply()
+            }
+        }
+        return key?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    @Synchronized
+    fun setApiKey(ctx: Context, key: String) {
+        val edit = secrets(ctx).edit().putString(KEY_API, key.trim())
+        if (!p(ctx).contains(KEY_API)) edit.apply()
+        else if (edit.commit()) p(ctx).edit().remove(KEY_API).apply()
+    }
 
     fun defaultStyle(ctx: Context): SummaryStyle = SummaryStyle.fromKey(p(ctx).getString(KEY_STYLE, null))
     fun setDefaultStyle(ctx: Context, style: SummaryStyle) { p(ctx).edit().putString(KEY_STYLE, style.key).apply() }
