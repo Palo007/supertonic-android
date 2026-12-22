@@ -10,23 +10,9 @@
     <string name="speed_label">Speed</string>
     <string name="quality_label">Quality</string>
     <string name="synthesize_button">Synthesize</string>
-    <string name="loading_engine">Loading Engine…</string>
     <string name="initializing">Initializing…</string>
-    <string name="ready_soc_fmt">Ready (SoC: %1$s)</string>
-    <string name="init_failed">Initialization Failed</string>
     <string name="engine_error">Engine Error</string>
-    <string name="asset_copy_failed">Failed to copy assets</string>
-    <string name="asset_error">Asset Error</string>
-    <string name="shared_text">Shared Text</string>
-    <string name="fetched_web_text">Fetched Web Text</string>
-    <string name="resume_title">Resume Playback?</string>
-    <string name="resume_message">Would you like to continue reading from where you left off?</string>
-    <string name="resume_button">Resume</string>
     <string name="resume_content_description">Resume last playback</string>
-    <string name="play_selected_title">Play Selected Text?</string>
-    <string name="play_selected_message">Would you like to start synthesis for this text immediately?</string>
-    <string name="yes">Yes</string>
-    <string name="no">No</string>
     <string name="cancel">Cancel</string>
     <string name="delete">Delete</string>
     <string name="ok">OK</string>
@@ -35,13 +21,6 @@
     <string name="add_to_queue">Add to Queue</string>
     <string name="play_now">Play Now</string>
     <string name="added_to_queue">Added to queue</string>
-
-    <string name="v2_download_title">Download Model v2?</string>
-    <string name="v2_download_message">Supporting French, Spanish, Portuguese, and Korean requires an additional download (~255MB). Do you want to download it now?</string>
-    <string name="v2_download_button">Download</string>
-    <string name="v2_delete_title">Delete Model v2?</string>
-    <string name="v2_delete_message">This will remove the v2 model and voice styles to free up space (~255MB). You will lose support for French, Spanish, Portuguese, and Korean. You can download them again later if needed.</string>
-    <string name="v2_deleted_msg">Model v2 deleted</string>
 
     <string name="v3_download_title">Download Model v3?</string>
     <string name="v3_download_message">Supporting Japanese, Arabic, German, Hindi, Russian, and 21 other languages requires an additional download (~380MB). Do you want to download it now?</string>
@@ -52,7 +31,6 @@
 
     <!-- Playback Activity -->
     <string name="now_playing_title">Now Playing</string>
-    <string name="saving_audio">Saving Audio…</string>
     <string name="saved_to_fmt">Saved to %1$s</string>
     <string name="export_failed">Export Failed</string>
     <string name="timer_label">Timer</string>
@@ -62,12 +40,13 @@
 
     <!-- History Activity -->
     <string name="history_title">History</string>
-    <string name="clear_all_button">Clear All</string>
 
     <!-- Saved Audio Activity -->
+    <string name="queue_title">Queue</string>
+    <string name="ebook_chapters_title">Ebook Chapters</string>
+    <string name="ebook_library_title">Ebook Library</string>
     <string name="saved_audio_title">Saved Audio</string>
     <string name="delete_audio_title">Delete Audio</string>
-    <string name="delete_audio_message_fmt">Are you sure you want to delete %1$s?</string>
     <string name="delete_audio_confirm_single">Are you sure you want to delete %1$s?</string>
     <string name="delete_audio_confirm_multiple">Are you sure you want to delete %1$d audio files?</string>
     <string name="share_audio_file">Share audio file</string>
@@ -76,17 +55,7 @@
 
     <!-- Lexicon Activity -->
     <string name="lexicon_title">Pronunciation Dictionary</string>
-    <string name="lexicon_empty_state">No custom rules yet.\nAdd terms to fix pronunciations.</string>
-    <string name="add_term_button">Add Term</string>
-    <string name="add_rule_title">Add Pronunciation Rule</string>
-    <string name="term_hint">Term (e.g. LLMs)</string>
-    <string name="replacement_hint">Replacement (e.g. L L Ems)</string>
-    <string name="ignore_case_label">Ignore Case</string>
-    <string name="test_button">Test</string>
     <string name="testing_pronunciation_fmt">Testing pronunciation of %1$s</string>
-    <string name="save_button">Save</string>
-    <string name="enter_replacement_msg">Enter replacement to test</string>
-    <string name="empty_fields_msg">Term and Replacement cannot be empty</string>
     <string name="no_rules_export">No rules to export</string>
     <string name="export_failed_fmt">Export failed: %1$s</string>
     <string name="import_error">Import error: Invalid JSON file</string>
@@ -100,18 +69,12 @@
     <string name="export_chooser_title">Export Lexicon</string>
 
     <!-- Menus -->
-    <string name="action_reset">Reset</string>
     <string name="action_open_ebook">Open Ebook (EPUB/PDF)</string>
     <string name="action_saved">Saved Audio</string>
     <string name="action_history">History</string>
     <string name="action_queue">Queue</string>
-    <string name="action_lexicon">Lexicon</string>
-    <string name="action_delete_v2">Delete Model v2</string>
     <string name="action_delete_v3">Delete Model v3</string>
-    <string name="action_import">Import JSON</string>
-    <string name="action_export">Export JSON</string>
     
-    <string name="synthesize_content_description">Synthesize and play speech</string>
     <string name="input_label">Input</string>
     <string name="language_label">Language</string>
     <string name="lang_english">English</string>
@@ -158,13 +121,17 @@
     <string name="notif_synthesizing">Synthesizing…</string>
     <string name="notif_playing">Playing Audio</string>
     <string name="notif_paused">Paused</string>
+    <string name="notif_play">Play</string>
+    <string name="notif_pause">Pause</string>
     <string name="notif_exporting">Exporting Audio…</string>
+    <string name="export_cancelled">Export cancelled</string>
+
+    <string name="loading_next_chapter">Loading next chapter…</string>
 
     <string name="downloading_models">Downloading Models</string>
     <string name="download_failed">Download Failed</string>
     <string name="retry_download">Retry Download</string>
     <string name="download_message_v1">Downloading Standard English Models (~255MB). This is a one-time setup for English synthesis.</string>
-    <string name="download_message_v2">Downloading Multilingual Models (~255MB). This enables support for French, Spanish, Portuguese, and Korean. This specific download happens only once.</string>
     <string name="download_message_v3">Downloading Multilingual Models (~380MB). This enables support for Japanese, Arabic, German, Hindi, Russian, and 21 other languages. This specific download happens only once.</string>
 
     <!-- Voices -->
@@ -200,7 +167,6 @@
     <string name="model_engine_label">Model Engine</string>
     <string name="model_engine_default">Default (Language Optimized)</string>
     <string name="model_engine_v1">Model v1 (Light / English)</string>
-    <string name="model_engine_v2">Model v2 (Medium / Multilingual)</string>
     <string name="model_engine_v3">Model v3 (Heavy / Multilingual)</string>
     <string name="custom_voices_title">Custom Voices</string>
     <string name="custom_voices_desc">Manage your imported voice styles (.json files)</string>

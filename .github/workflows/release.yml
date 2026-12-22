@@ -84,6 +84,9 @@ jobs:
           fi
           echo "build_bundle=${BUILD_BUNDLE}" >> $GITHUB_OUTPUT
 
+      - name: Run tests
+        run: ./gradlew testDebugUnitTest -PrustTargets=arm64
+
       - name: Build Release APK (arm64 only)
         run: ./gradlew assembleRelease -PrustTargets=arm64
 

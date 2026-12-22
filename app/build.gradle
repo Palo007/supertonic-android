@@ -50,10 +50,6 @@ def isSplitApksEnabled() {
     return project.hasProperty('splitApks') && project.property('splitApks').toString().toBoolean()
 }
 
-configurations {
-    onnxRuntime
-}
-
 // --- RUST / CARGO CONFIGURATION ---
 
 cargo {
@@ -62,52 +58,16 @@ cargo {
     targets = getRustTargets()
     profile = "release"
 
-    // F-Droid & Environment Toolchain Path Resolution
-    def home = System.getenv("HOME")
-    def candidatePaths = ["${home}/.cargo/bin", "/home/vagrant/.cargo/bin", "/usr/local/cargo/bin", "/usr/bin"]
-    def resolvedCargo = null
-
-    candidatePaths.each { loc ->
-        def cargoFile = new File(loc, "cargo")
-        if (cargoFile.exists() && resolvedCargo == null) resolvedCargo = cargoFile.absolutePath
-    }
-
-    if (resolvedCargo) cargoCommand = resolvedCargo
+    // Gradle is often started without cargo on PATH (F-Droid, IDE)
+    def cargoFile = ["${System.getenv('HOME')}/.cargo/bin", "/home/vagrant/.cargo/bin", "/usr/local/cargo/bin", "/usr/bin"]
+            .collect { new File(it, "cargo") }.find { it.exists() }
+    if (cargoFile) cargoCommand = cargoFile.absolutePath
 }
 
-// --- NATIVE LIBRARY TASKS ---
-
-tasks.register('extractOnnxLib', Copy) {
-    from(configurations.onnxRuntime.elements.map { zipTree(it.first().asFile) })
-    into layout.buildDirectory.dir("onnxruntime")
-    include "jni/**/libonnxruntime.so"
-}
-
-tasks.register('copyRustLibs', Sync) {
-    dependsOn 'cargoBuild'
-    from layout.buildDirectory.dir("rustJniLibs/android")
-    into layout.buildDirectory.dir("finalJniLibs")
-
-    // Explicitly filter to only include targets requested for THIS build.
-    // Sync will automatically delete any existing folders in finalJniLibs
-    // that are NOT in the include list (preventing stale libraries from previous builds).
-    def abiFilters = getAndroidAbiFilters()
-    include { details ->
-        if (details.directory) return true
-        abiFilters.any { abi -> details.relativePath.segments.contains(abi) }
-    }
-}
-
+// The Rust plugin adds its output folder to jniLibs, but doesn't build it before packaging.
 tasks.configureEach { task ->
-    if (task.name.startsWith('cargoBuild')) {
-        task.dependsOn extractOnnxLib
-        if (task.hasProperty('environment')) {
-            task.environment 'ORT_LIB_LOCATION', "${layout.buildDirectory.get().asFile}/onnxruntime/jni"
-            task.environment 'ORT_SKIP_DOWNLOAD', '1'
-        }
-    }
     if (task.name.startsWith('merge') && (task.name.endsWith('NativeLibs') || task.name.endsWith('JniLibFolders'))) {
-        task.dependsOn copyRustLibs
+        task.dependsOn 'cargoBuild'
     }
 }
 
@@ -162,14 +122,20 @@ android {
 
     buildFeatures {
         compose = true
-        aidl = true
     }
 
-    packagingOptions {
+    androidResources {
+        // The app is in English; sk keeps the built-in Compose labels (screen readers) in Slovak
+        localeFilters.addAll(['en', 'sk'])
+    }
+
+    packaging {
         jniLibs {
             useLegacyPackaging = true
-            pickFirst '**/libonnxruntime.so'
-            pickFirst '**/libsupertonic_tts.so'
+        }
+        resources {
+            // Post-quantum tables of BouncyCastle (through PdfBox), never used for PDF decryption
+            excludes += 'org/bouncycastle/pqc/**'
         }
     }
 
@@ -193,10 +159,6 @@ androidComponents {
     }
 }
 
-afterEvaluate {
-    android.sourceSets.main.jniLibs.setSrcDirs(["src/main/jniLibs", layout.buildDirectory.dir("finalJniLibs").get().asFile.absolutePath])
-}
-
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
@@ -211,12 +173,9 @@ kotlin {
 dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     implementation 'androidx.core:core-ktx:1.19.1'
-    implementation 'androidx.appcompat:appcompat:1.8.0'
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.11.0'
-    implementation 'com.google.android.material:material:1.14.0'
 
-    // UI structure and Audio Session handling
-    implementation 'androidx.constraintlayout:constraintlayout:2.2.2'
+    // Audio session handling
     implementation 'androidx.media:media:1.8.0'
 
     // Compose Stack
@@ -224,13 +183,11 @@ dependencies {
     implementation composeBom
     implementation 'androidx.activity:activity-compose:1.13.0'
     implementation 'androidx.compose.ui:ui'
-    implementation 'androidx.compose.ui:ui-tooling-preview'
-    implementation 'androidx.compose.material3:material3:1.4.0'
+    implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.material:material-icons-extended'
 
-    // ONNX Runtime (double implementation/configuration)
-    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
-    onnxRuntime 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
+    // ONNX Runtime: only its libonnxruntime.so, loaded by the Rust core
+    runtimeOnly 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
 
     // Readium Toolkit
     implementation "org.readium.kotlin-toolkit:readium-shared:$readium_version"
@@ -244,8 +201,7 @@ dependencies {
     // On-device OCR fallback for the screen reader (apps that hide their text from accessibility, e.g. X)
     implementation 'com.google.mlkit:text-recognition:16.0.1'
 
-    // Tooling and Tests
-    debugImplementation 'androidx.compose.ui:ui-tooling'
+    // Tests
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20260814'
 }

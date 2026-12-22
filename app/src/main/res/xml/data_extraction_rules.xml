@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what is listed is backed up (Android 12 and newer): not the models and books (too big), not the Gemini key (prefs file Secrets.xml). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="SupertonicPrefs.xml" />
+        <include domain="file" path="user_lexicon.json" />
+        <include domain="file" path="synthesis_history.json" />
+        <include domain="file" path="playback_queue.json" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="SupertonicPrefs.xml" />
+        <include domain="file" path="user_lexicon.json" />
+        <include domain="file" path="synthesis_history.json" />
+        <include domain="file" path="playback_queue.json" />
+    </device-transfer>
+</data-extraction-rules>
