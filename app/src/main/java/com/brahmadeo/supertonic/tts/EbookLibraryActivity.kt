@@ -10,17 +10,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -43,9 +43,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import com.brahmadeo.supertonic.tts.ui.theme.SupertonicTheme
 import com.brahmadeo.supertonic.tts.utils.EbookManager
 import com.brahmadeo.supertonic.tts.utils.RecentBook
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class EbookLibraryActivity : ComponentActivity() {
 
@@ -61,17 +64,22 @@ class EbookLibraryActivity : ComponentActivity() {
     private val ebookPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        uri?.let {
-            val localPath = EbookManager.importBook(this, it)
-            if (localPath != null) {
-                openBook(localPath)
-            } else {
-                Toast.makeText(this, "Failed to import book", Toast.LENGTH_SHORT).show()
+        if (uri != null) {
+            isImporting = true
+            lifecycleScope.launch {
+                val localPath = EbookManager.importBook(this@EbookLibraryActivity, uri)
+                isImporting = false
+                if (localPath != null) {
+                    openBook(localPath)
+                } else {
+                    Toast.makeText(this@EbookLibraryActivity, "Failed to import book", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
 
-    private val recentBooksState = mutableStateOf<List<RecentBook>>(emptyList())
+    private var recentBooks by mutableStateOf<List<RecentBook>>(emptyList())
+    private var isImporting by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -79,13 +87,16 @@ class EbookLibraryActivity : ComponentActivity() {
         setContent {
             SupertonicTheme {
                 LibraryScreen(
-                    recentBooks = recentBooksState.value,
+                    recentBooks = recentBooks,
+                    isImporting = isImporting,
                     onBack = { finish() },
                     onOpenNew = { ebookPickerLauncher.launch(arrayOf("application/epub+zip", "application/pdf")) },
                     onBookClick = { openBook(it.path) },
                     onDeleteBook = { book ->
-                        EbookManager.removeBook(this, book.path)
-                        recentBooksState.value = EbookManager.getRecentBooks(this)
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            EbookManager.removeBook(this@EbookLibraryActivity, book.path)
+                            recentBooks = EbookManager.getRecentBooks(this@EbookLibraryActivity)
+                        }
                     }
                 )
             }
@@ -94,7 +105,7 @@ class EbookLibraryActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        recentBooksState.value = EbookManager.getRecentBooks(this)
+        lifecycleScope.launch(Dispatchers.IO) { recentBooks = EbookManager.getRecentBooks(this@EbookLibraryActivity) }
     }
 
     private fun openBook(path: String) {
@@ -108,6 +119,7 @@ class EbookLibraryActivity : ComponentActivity() {
     @Composable
     fun LibraryScreen(
         recentBooks: List<RecentBook>,
+        isImporting: Boolean,
         onBack: () -> Unit,
         onOpenNew: () -> Unit,
         onBookClick: (RecentBook) -> Unit,
@@ -127,19 +139,18 @@ class EbookLibraryActivity : ComponentActivity() {
                 )
             },
             floatingActionButton = {
-                FloatingActionButton(onClick = onOpenNew) {
-                    Icon(Icons.Default.Add, contentDescription = "Open New Ebook")
+                FloatingActionButton(onClick = { if (!isImporting) onOpenNew() }) {
+                    if (isImporting) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    } else {
+                        Icon(Icons.Default.Add, contentDescription = "Open New Ebook")
+                    }
                 }
             }
         ) { paddingValues ->
             if (recentBooks.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().padding(paddingValues), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("No recent books", style = MaterialTheme.typography.bodyLarge)
-                        Button(onClick = onOpenNew, modifier = Modifier.padding(top = 16.dp)) {
-                            Text("Open your first book")
-                        }
-                    }
+                    Text("No recent books", style = MaterialTheme.typography.bodyLarge)
                 }
             } else {
                 LazyColumn(
@@ -149,7 +160,6 @@ class EbookLibraryActivity : ComponentActivity() {
                     items(recentBooks) { book ->
                         ListItem(
                             headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = { Text(book.path, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingContent = { Icon(Icons.Default.Book, contentDescription = null) },
                             trailingContent = {
                                 IconButton(onClick = { bookToDelete = book }) {

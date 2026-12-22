@@ -1,13 +1,19 @@
 package com.brahmadeo.supertonic.tts.utils
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
-import android.webkit.MimeTypeMap
+import android.util.Log
+import androidx.core.content.edit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
-import androidx.core.content.edit
+import java.io.FileInputStream
+import java.io.IOException
+import java.nio.channels.FileChannel.MapMode.READ_ONLY
 
 data class RecentBook(
     val title: String,
@@ -15,191 +21,108 @@ data class RecentBook(
 )
 
 object EbookManager {
-    private const val PREFS_NAME = "EbookPrefs"
+    private const val TAG = "EbookManager"
     private const val KEY_RECENT_BOOKS = "recent_books"
-    private const val MAX_BOOKS = 15
 
-    fun getRecentBooks(context: Context): List<RecentBook> {
-        return try {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val jsonString = prefs.getString(KEY_RECENT_BOOKS, "[]") ?: "[]"
-            val jsonArray = JSONArray(jsonString)
-            val books = mutableListOf<RecentBook>()
-            for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.getJSONObject(i)
-                books.add(RecentBook(obj.getString("title"), obj.getString("path")))
-            }
-            books
-        } catch (e: Exception) {
-            e.printStackTrace()
-            emptyList()
+    private fun prefs(context: Context) = context.getSharedPreferences("EbookPrefs", Context.MODE_PRIVATE)
+
+    fun getRecentBooks(context: Context): List<RecentBook> = try {
+        val books = JSONArray(prefs(context).getString(KEY_RECENT_BOOKS, null) ?: "[]")
+        List(books.length()) { i ->
+            val book = books.getJSONObject(i)
+            RecentBook(book.getString("title"), book.getString("path"))
+        }
+    } catch (e: JSONException) {
+        Log.w(TAG, "The book list can't be read", e)
+        emptyList()
+    }
+
+    private fun saveBooks(context: Context, books: List<RecentBook>, alsoEdit: SharedPreferences.Editor.() -> Unit = {}) {
+        val json = JSONArray()
+        books.forEach { json.put(JSONObject().put("title", it.title).put("path", it.path)) }
+        prefs(context).edit {
+            putString(KEY_RECENT_BOOKS, json.toString())
+            alsoEdit()
         }
     }
 
     fun addBook(context: Context, title: String, path: String) {
-        try {
-            val books = getRecentBooks(context).toMutableList()
-            books.removeAll { it.path == path }
-            books.add(0, RecentBook(title, path))
-            
-            val trimmedBooks = if (books.size > MAX_BOOKS) books.take(MAX_BOOKS) else books
-            
-            val jsonArray = JSONArray()
-            trimmedBooks.forEach {
-                val obj = JSONObject()
-                obj.put("title", it.title)
-                obj.put("path", it.path)
-                jsonArray.put(obj)
-            }
-            
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit {
-                    putString(KEY_RECENT_BOOKS, jsonArray.toString())
-                }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        val others = getRecentBooks(context).filter { it.path != path }
+        saveBooks(context, listOf(RecentBook(title, path)) + others)
     }
 
+    /** Also deletes the file if it is our own copy. */
     fun removeBook(context: Context, path: String) {
-        try {
-            val books = getRecentBooks(context).toMutableList()
-            books.removeAll { it.path == path }
-            
-            val jsonArray = JSONArray()
-            books.forEach {
-                val obj = JSONObject()
-                obj.put("title", it.title)
-                obj.put("path", it.path)
-                jsonArray.put(obj)
-            }
-            
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit {
-                    putString(KEY_RECENT_BOOKS, jsonArray.toString())
-                    remove("last_read_$path")
-                    remove("word_counts_$path")
-                }
-
-            // Also, if the file resides inside our private app directory, delete it.
-            val file = File(path)
-            if (file.exists() && file.absolutePath.startsWith(context.filesDir.absolutePath)) {
-                file.delete()
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        saveBooks(context, getRecentBooks(context).filter { it.path != path }) {
+            remove("last_read_$path")
+            remove("word_counts_$path")
         }
+        val file = File(path)
+        if (file.startsWith(context.filesDir)) file.delete()
     }
 
-    private fun sanitizeFileName(name: String): String {
-        return name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+    /** Deletes the copy of a book that could not be opened, unless it is in the library. */
+    fun forgetUnlisted(context: Context, path: String) {
+        if (getRecentBooks(context).none { it.path == path }) removeBook(context, path)
     }
 
-    fun importBook(context: Context, uri: Uri): String? {
+    /** Copies the book into the app and returns the path of the copy, or null if that fails. */
+    suspend fun importBook(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+        var copy: File? = null
         try {
-            val contentResolver = context.contentResolver
-            
-            // Try to get filename from content resolver
-            var displayName: String? = null
-            try {
-                contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                    val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex != -1 && cursor.moveToFirst()) {
-                        displayName = cursor.getString(nameIndex)
-                    }
-                }
-            } catch (e: Exception) { e.printStackTrace() }
+            val dir = File(context.filesDir, "ebooks").apply { mkdirs() }
+            copy = File.createTempFile("import", null, dir)
+            val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
+            input.use { from -> copy.outputStream().use { from.copyTo(it) } }
 
-            // Try to get correct extension
-            val mimeType = contentResolver.getType(uri)
-            val uriString = uri.toString().lowercase()
-            val extension = when {
-                mimeType == "application/pdf" -> "pdf"
-                mimeType == "application/epub+zip" -> "epub"
-                displayName?.lowercase()?.endsWith(".pdf") == true -> "pdf"
-                displayName?.lowercase()?.endsWith(".epub") == true -> "epub"
-                uriString.endsWith(".pdf") || uriString.contains(".pdf?") -> "pdf"
-                uriString.endsWith(".epub") || uriString.contains(".epub?") -> "epub"
-                mimeType != null -> MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "epub"
-                else -> "epub"
-            }
-            
-            val fileName = if (!displayName.isNullOrBlank()) {
-                sanitizeFileName(displayName)
-            } else {
-                "book_${System.currentTimeMillis()}.$extension"
-            }
-            
-            val destFile = File(context.filesDir, "ebooks/$fileName")
-            destFile.parentFile?.mkdirs()
-
-            if (destFile.exists()) {
-                return destFile.absolutePath
-            }
-
-            contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
-                }
-            } ?: return null
-            
-            return destFile.absolutePath
+            // Another book of the same name keeps its file, because its reading position is stored by path.
+            val name = File(fileName(context, uri))
+            val book = generateSequence(0) { it + 1 }
+                .map { n -> File(dir, if (n == 0) name.path else "${name.nameWithoutExtension} ($n).${name.extension}") }
+                .first { !it.exists() || sameContent(it, copy) }
+            if (!book.exists() && !copy.renameTo(book)) throw IOException("The copy can't be renamed")
+            book.absolutePath
         } catch (e: Exception) {
-            e.printStackTrace()
-            return null
-        }
-    }
-
-    fun setLastReadChapter(context: Context, bookPath: String, chapterHref: String) {
-        try {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit {
-                putString("last_read_$bookPath", chapterHref)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    fun getLastReadChapter(context: Context, bookPath: String): String? {
-        return try {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.getString("last_read_$bookPath", null)
-        } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w(TAG, "The book can't be imported", e)
             null
+        } finally {
+            copy?.delete()
         }
     }
 
-    fun getWordCounts(context: Context, bookPath: String): Map<String, Int> {
-        return try {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val jsonStr = prefs.getString("word_counts_$bookPath", "{}") ?: "{}"
-            val jsonObj = JSONObject(jsonStr)
-            val result = mutableMapOf<String, Int>()
-            val keys = jsonObj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                result[key] = jsonObj.getInt(key)
-            }
-            result
-        } catch (e: Exception) {
-            e.printStackTrace()
-            emptyMap()
+    /** The name of the file behind [uri], always with .pdf or .epub at the end. */
+    private fun fileName(context: Context, uri: Uri): String {
+        val resolver = context.contentResolver
+        val name = (uri.displayName(resolver) ?: uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "book")
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        return when {
+            name.endsWith(".pdf", ignoreCase = true) || name.endsWith(".epub", ignoreCase = true) -> name
+            resolver.getType(uri) == "application/pdf" -> "$name.pdf"
+            else -> "$name.epub"
         }
     }
 
-    fun saveWordCount(context: Context, bookPath: String, chapterHref: String, wordCount: Int) {
-        try {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val jsonStr = prefs.getString("word_counts_$bookPath", "{}") ?: "{}"
-            val jsonObj = JSONObject(jsonStr)
-            jsonObj.put(chapterHref, wordCount)
-            prefs.edit {
-                putString("word_counts_$bookPath", jsonObj.toString())
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+    private fun sameContent(a: File, b: File): Boolean = a.length() == b.length() &&
+        FileInputStream(a).channel.use { x ->
+            FileInputStream(b).channel.use { y -> x.map(READ_ONLY, 0, x.size()) == y.map(READ_ONLY, 0, y.size()) }
         }
+
+    fun setLastReadChapter(context: Context, bookPath: String, chapterHref: String) =
+        prefs(context).edit { putString("last_read_$bookPath", chapterHref) }
+
+    fun getLastReadChapter(context: Context, bookPath: String): String? =
+        prefs(context).getString("last_read_$bookPath", null)
+
+    /** Word counts by the href of the chapter. */
+    fun getWordCounts(context: Context, bookPath: String): Map<String, Int> = try {
+        val counts = JSONObject(prefs(context).getString("word_counts_$bookPath", null) ?: "{}")
+        counts.keys().asSequence().associateWith { counts.getInt(it) }
+    } catch (e: JSONException) {
+        Log.w(TAG, "The word counts can't be read", e)
+        emptyMap()
     }
+
+    /** Replaces all counts of the book. */
+    fun saveWordCounts(context: Context, bookPath: String, counts: Map<String, Int>) =
+        prefs(context).edit { putString("word_counts_$bookPath", JSONObject(counts).toString()) }
 }

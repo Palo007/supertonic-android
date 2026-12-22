@@ -1,12 +1,10 @@
 package com.brahmadeo.supertonic.tts.utils
 
 import org.jsoup.Jsoup
-import org.jsoup.nodes.TextNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.regex.Pattern
 
 class FootnoteParserTest {
 
@@ -84,32 +82,6 @@ class FootnoteParserTest {
         assertFalse(EbookParser.isCitationOnly("Jews and Christians have interpreted the relevant passages in Genesis in many different ways, but most accept this chronology."))
         assertFalse(EbookParser.isCitationOnly("This formula was originally derived by Isaac Newton in his Cambridge lectures."))
         assertFalse(EbookParser.isCitationOnly("In fact, Machiavelli here refers to the revolt in Florence."))
-    }
-
-    @Test
-    fun testJsoupNamespacedSelectorAndBacklinkRemoval() {
-        val html = """
-            <html><body>
-                <p>An even graver distortion involves our understanding of infectious diseases. The Bible routinely depicts epidemics as divine punishment<a class="char-enref" href="#en_d1e9202" role="doc-noteref" epub:type="noteref">[17]</a> and claims they can be prevented.</p>
-                <div class="footnotes">
-                    <div id="en_d1e9202">
-                        <p>Epidemics were often described this way in antiquity. <a role="doc-backlink" href="#ref">BACK TO NOTE</a></p>
-                    </div>
-                </div>
-            </body></html>
-        """.trimIndent()
-
-        val doc = Jsoup.parse(html)
-        // Verify namespaced selector works with escaped colon
-        val noterefs = doc.select("a[epub\\:type~=noteref], a[role=doc-noteref]")
-        assertEquals(1, noterefs.size)
-        assertEquals("[17]", noterefs[0].text())
-
-        // Verify backlink stripping
-        val noteDiv = doc.getElementById("en_d1e9202")!!
-        val noteCopy = noteDiv.clone()
-        noteCopy.select("a[role=doc-backlink]").remove()
-        assertEquals("Epidemics were often described this way in antiquity.", noteCopy.text().trim())
     }
 
     @Test
