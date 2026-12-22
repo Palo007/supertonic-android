@@ -55,8 +55,8 @@ fun MainDialogs(vm: MainViewModel, onPlayNow: (String) -> Unit, onImportVoice: (
 
     when (val question = vm.modelQuestion) {
         is ModelQuestion.Download -> ConfirmDialog(
-            title = stringResource(R.string.v3_download_title),
-            text = stringResource(R.string.v3_download_message),
+            title = stringResource(if (question.choice != null) R.string.v3_download_title else R.string.v3_update_title),
+            text = stringResource(if (question.choice != null) R.string.v3_download_message else R.string.v3_update_message),
             confirm = stringResource(R.string.v3_download_button),
             onConfirm = { vm.downloadFor(question.choice) },
             onClose = { vm.modelQuestion = null }

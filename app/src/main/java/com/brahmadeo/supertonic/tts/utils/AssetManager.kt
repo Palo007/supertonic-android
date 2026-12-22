@@ -38,7 +38,7 @@ object AssetManager {
     /**
      * [resolveModelVersion] plus the Slovak/English rule, for text the user didn't pick a language for
      * (screen reader, system voice): v1 would read Slovak as English, so v3 is used if it is downloaded.
-     * In the app itself the chosen language decides, because English is more than twice as fast with v1.
+     * In the app itself the chosen language decides, because v1 reads English faster.
      */
     fun versionFor(context: Context, preferredEngine: String, lang: String): String {
         val version = resolveModelVersion(preferredEngine, lang)
@@ -81,10 +81,19 @@ object AssetManager {
         "v3" to "https://huggingface.co/supertone-oss-archive/supertonic-3/resolve/aafc6e32416a594460b32413efc49d7fe4ce6d46"
     )
 
+    /**
+     * The main network of v3, compressed to int8: the same sound, about twice as fast, a quarter of the size.
+     * The other parts stay as published: compressing them brings no speed, and an int8 vocoder garbles the speech.
+     */
+    private const val V3_NETWORK_URL =
+        "https://huggingface.co/soniqo/Supertonic-3-ONNX-INT8/resolve/11f5965fd0bc7dfb191a16d83772fc658a3c03d8/onnx/vector_estimator.onnx"
+    private const val V3_NETWORK_SIZE = 65_360_765L
+    private const val NETWORK_FILE = "onnx/vector_estimator.onnx"
+
     private val MODEL_FILES = listOf(
         "onnx/duration_predictor.onnx",
         "onnx/text_encoder.onnx",
-        "onnx/vector_estimator.onnx",
+        NETWORK_FILE,
         "onnx/vocoder.onnx",
         "onnx/tts.json",
         "onnx/unicode_indexer.json",
@@ -99,18 +108,27 @@ object AssetManager {
         return File(baseDir, ".ready").exists() && MODEL_FILES.all { File(baseDir, it).length() > 0 }
     }
 
+    /** v3 from an older app version: it works, but [download] replaces its large, slow network. */
+    fun isV3Outdated(context: Context): Boolean =
+        isVersionReady(context, "v3") && isOldNetwork("v3", NETWORK_FILE, File(context.filesDir, "v3/$NETWORK_FILE"))
+
+    private fun isOldNetwork(version: String, relativePath: String, file: File) =
+        version == "v3" && relativePath == NETWORK_FILE && file.length() != V3_NETWORK_SIZE
+
     fun deleteVersion(context: Context, version: String) {
         File(context.filesDir, version).deleteRecursively()
     }
 
-    /** Downloads what is missing of [version]. [onProgress] gets the status, the fraction, the bytes done and the bytes in total. */
+    /**
+     * Downloads what is missing or outdated of [version]; an outdated file stays in use until its successor is complete.
+     * [onProgress] gets the status, the fraction, the bytes done and the bytes in total.
+     */
     suspend fun download(context: Context, version: String, onProgress: (String, Float, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
-        val baseUrl = BASE_URLS.getValue(version)
+        fun url(relativePath: String) =
+            if (version == "v3" && relativePath == NETWORK_FILE) V3_NETWORK_URL else "${BASE_URLS.getValue(version)}/$relativePath"
         val baseDir = File(context.filesDir, version)
 
-        // Remove marker if we are starting a download (force re-validation)
-        val marker = File(baseDir, ".ready")
-        marker.delete()
+        fun isDone(relativePath: String, file: File) = file.length() > 0 && !isOldNetwork(version, relativePath, file)
 
         // Pre-pass: probe every file's size upfront so the progress bar has a stable
         // denominator from the start (avoids jumpy / incorrect percentages mid-download).
@@ -118,7 +136,7 @@ object AssetManager {
         MODEL_FILES.forEachIndexed { index, relativePath ->
             onProgress("Probing assets (${index + 1}/${MODEL_FILES.size})", 0f, 0, 0)
             val targetFile = File(baseDir, relativePath)
-            totalBytes += if (targetFile.length() > 0) targetFile.length() else probeFileSize("$baseUrl/$relativePath")
+            totalBytes += if (isDone(relativePath, targetFile)) targetFile.length() else probeFileSize(url(relativePath))
         }
         Log.d(TAG, "Pre-computed total size: $totalBytes bytes")
 
@@ -128,14 +146,14 @@ object AssetManager {
 
         for (relativePath in MODEL_FILES) {
             val targetFile = File(baseDir, relativePath)
-            if (targetFile.length() > 0) {
+            if (isDone(relativePath, targetFile)) {
                 report("Checking ${targetFile.name}", doneBytes + targetFile.length())
             } else {
                 val status = "Downloading ${targetFile.name}"
                 report(status, doneBytes)
                 targetFile.parentFile?.mkdirs()
                 var lastUpdate = 0L
-                downloadFile("$baseUrl/$relativePath", targetFile) { fileBytes ->
+                downloadFile(url(relativePath), targetFile) { fileBytes ->
                     val now = System.currentTimeMillis()
                     if (now - lastUpdate > PROGRESS_INTERVAL_MS) {
                         lastUpdate = now
@@ -149,7 +167,7 @@ object AssetManager {
         // Parts of another commit, left by an older app version, are never continued.
         baseDir.walk().filter { it.extension == "part" }.forEach { it.delete() }
 
-        marker.createNewFile()
+        File(baseDir, ".ready").createNewFile()
         onProgress("Ready", 1.0f, doneBytes, totalBytes)
     }
 

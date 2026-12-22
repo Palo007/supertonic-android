@@ -67,9 +67,7 @@ object SupertonicTTS {
     fun initialize(modelPath: String, @Suppress("UNUSED_PARAMETER") libPath: String = ""): Boolean {
         if (isInitialized(modelPath)) return true
 
-        // The old model goes first: two at once would need twice the memory.
-        currentModelPath = null
-        if (nativePtr != 0L) close(nativePtr)
+        unload() // first, because two models at once would need twice the memory
 
         val start = SystemClock.elapsedRealtime()
         nativePtr = init(modelPath)
@@ -83,6 +81,14 @@ object SupertonicTTS {
         val end = SystemClock.elapsedRealtime()
         Log.i(PERF_TAG, "init_end ms=${end - start} ok=$success t=$end")
         return success
+    }
+
+    /** The next reading loads its model again, for example because the files have changed. */
+    @Synchronized
+    fun unload() {
+        currentModelPath = null
+        if (nativePtr != 0L) close(nativePtr)
+        nativePtr = 0L
     }
 
     @Volatile

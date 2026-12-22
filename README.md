@@ -179,6 +179,7 @@ The file must be a JSON array containing objects with the following fields:
 
 ### Credits
 * [Supertonic](https://github.com/supertone-inc/supertonic) - For creating lightweight, high-performance, and great-sounding TTS models optimized for edge compute.
+* [soniqo](https://huggingface.co/soniqo/Supertonic-3-ONNX-INT8) - For the int8 version of the Supertonic 3 network (OpenRAIL-M).
 * [Readium Kotlin Toolkit](https://github.com/readium/kotlin-toolkit) (BSD 3-Clause) - For EPUB and PDF parsing, manifest structures, and book rendering navigation.
 * [PdfBox-Android by Tom Roush](https://github.com/TomRoush/PdfBox-Android) (Apache 2.0) - For parsing and extracting text from PDF documents.
 * [jsoup](https://jsoup.org/) (MIT) - For cleaning, parsing, and normalising HTML content.

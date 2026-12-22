@@ -40,8 +40,8 @@ import kotlin.reflect.KProperty
 class ModelChoice(val engine: String, val lang: String)
 
 sealed interface ModelQuestion {
-    /** Download v3, which [choice] needs? */
-    class Download(val choice: ModelChoice) : ModelQuestion
+    /** Download v3, which [choice] needs? Without a choice: replace the outdated v3? */
+    class Download(val choice: ModelChoice?) : ModelQuestion
     class Delete(val version: String) : ModelQuestion
 }
 
@@ -127,7 +127,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val canDeleteV3 get() = bothReady && lang == "en"
 
     /** Without another model there is nothing to go back to. */
-    val canCloseDownload get() = readyVersions.any { it != download?.version }
+    val canCloseDownload get() = readyVersions.isNotEmpty()
 
     // --- Player service ---
 
@@ -277,7 +277,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun downloadFor(choice: ModelChoice) {
+    fun downloadFor(choice: ModelChoice?) {
         modelQuestion = null
         startDownload("v3", choice)
     }
@@ -319,6 +319,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             if (announce) toast("Switched to model $version")
             val isLoaded = withContext(Dispatchers.IO) {
+                if (AssetManager.isV3Outdated(app)) modelQuestion = ModelQuestion.Download(null)
                 SupertonicTTS.sibilanceMode = sibilanceMode
                 val path = AssetManager.modelPath(app, version)
                 SupertonicTTS.isInitialized(path) || SupertonicTTS.initialize(path)
@@ -356,6 +357,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     ensureActive() // the blocking download notices a cancel only here
                     launch { download = DownloadState(version, status, progress, done, total) }
                 }
+                withContext(Dispatchers.IO) { SupertonicTTS.unload() } // may wait for a sentence in progress
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
