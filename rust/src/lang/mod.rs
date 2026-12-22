@@ -15,17 +15,16 @@ pub trait LanguageNormalizer: Send + Sync {
     fn preprocess(&self, text: &str) -> String;
     fn split_sentences(&self, text: &str) -> Vec<String>;
     fn max_chunk_len(&self) -> usize;
-    fn should_wrap_tags(&self) -> bool;
 }
 
 pub fn get_normalizer(lang: &str) -> &'static dyn LanguageNormalizer {
     match lang {
-        "en" => &*en::ENGLISH_NORMALIZER,
-        "fr" => &*fr::FRENCH_NORMALIZER,
-        "hi" => &*hi::HINDI_NORMALIZER,
-        "ko" => &*ko::KOREAN_NORMALIZER,
-        "ja" => &*ja::JAPANESE_NORMALIZER,
-        "sk" => &*sk::SLOVAK_NORMALIZER,
+        "en" => &en::ENGLISH_NORMALIZER,
+        "fr" => &fr::FRENCH_NORMALIZER,
+        "hi" => &hi::HINDI_NORMALIZER,
+        "ko" => &ko::KOREAN_NORMALIZER,
+        "ja" => &ja::JAPANESE_NORMALIZER,
+        "sk" => &sk::SLOVAK_NORMALIZER,
         _ => &default::DEFAULT_NORMALIZER,
     }
 }
@@ -70,98 +69,54 @@ fn classify_quote(chars: &[char], i: usize) -> QuoteType {
     }
 }
 
+/// Indices among `positions` (all of one quote character) that have no partner. Only an odd count
+/// is examined; balanced quotes are left alone.
+fn unmatched(chars: &[char], positions: &[usize]) -> Vec<usize> {
+    let mut unpaired = Vec::new();
+    if positions.len() % 2 == 0 {
+        return unpaired;
+    }
+    let mut open_stack = Vec::new();
+    for &idx in positions {
+        match classify_quote(chars, idx) {
+            QuoteType::Opening => open_stack.push(idx),
+            QuoteType::Closing => {
+                if open_stack.pop().is_none() {
+                    unpaired.push(idx);
+                }
+            }
+            QuoteType::Ambiguous => {
+                if open_stack.pop().is_none() {
+                    open_stack.push(idx);
+                }
+            }
+        }
+    }
+    unpaired.extend(open_stack);
+    unpaired
+}
+
 pub fn remove_unmatched_quotes(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
-    let mut to_remove = std::collections::HashSet::new();
+    let double_quotes: Vec<usize> = (0..chars.len()).filter(|&i| chars[i] == '"').collect();
+    // An apostrophe inside a word ("don't") is not a quote.
+    let single_quotes: Vec<usize> = (0..chars.len())
+        .filter(|&i| {
+            chars[i] == '\''
+                && !(i > 0
+                    && i + 1 < chars.len()
+                    && chars[i - 1].is_alphanumeric()
+                    && chars[i + 1].is_alphanumeric())
+        })
+        .collect();
 
-    // 1. Process double quotes '"'
-    let mut double_quotes = Vec::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if c == '"' {
-            double_quotes.push(i);
+    let mut remove = vec![false; chars.len()];
+    for positions in [double_quotes, single_quotes] {
+        for idx in unmatched(&chars, &positions) {
+            remove[idx] = true;
         }
     }
-
-    if double_quotes.len() % 2 != 0 {
-        let mut open_stack = Vec::new();
-        for &idx in &double_quotes {
-            let q_type = classify_quote(&chars, idx);
-            match q_type {
-                QuoteType::Opening => {
-                    open_stack.push(idx);
-                }
-                QuoteType::Closing => {
-                    if open_stack.is_empty() {
-                        to_remove.insert(idx);
-                    } else {
-                        open_stack.pop();
-                    }
-                }
-                QuoteType::Ambiguous => {
-                    if open_stack.is_empty() {
-                        open_stack.push(idx);
-                    } else {
-                        open_stack.pop();
-                    }
-                }
-            }
-        }
-        for idx in open_stack {
-            to_remove.insert(idx);
-        }
-    }
-
-    // 2. Process single quotes '\''
-    let mut single_quotes = Vec::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if c == '\'' {
-            let is_internal = if i > 0 && i + 1 < chars.len() {
-                chars[i - 1].is_alphanumeric() && chars[i + 1].is_alphanumeric()
-            } else {
-                false
-            };
-            if !is_internal {
-                single_quotes.push(i);
-            }
-        }
-    }
-
-    if single_quotes.len() % 2 != 0 {
-        let mut open_stack = Vec::new();
-        for &idx in &single_quotes {
-            let q_type = classify_quote(&chars, idx);
-            match q_type {
-                QuoteType::Opening => {
-                    open_stack.push(idx);
-                }
-                QuoteType::Closing => {
-                    if open_stack.is_empty() {
-                        to_remove.insert(idx);
-                    } else {
-                        open_stack.pop();
-                    }
-                }
-                QuoteType::Ambiguous => {
-                    if open_stack.is_empty() {
-                        open_stack.push(idx);
-                    } else {
-                        open_stack.pop();
-                    }
-                }
-            }
-        }
-        for idx in open_stack {
-            to_remove.insert(idx);
-        }
-    }
-
-    let mut result = String::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if !to_remove.contains(&i) {
-            result.push(c);
-        }
-    }
-    result
+    chars.iter().zip(remove).filter(|&(_, r)| !r).map(|(&c, _)| c).collect()
 }
 
 pub fn common_preprocess(text: &str) -> String {
@@ -200,12 +155,13 @@ pub fn common_preprocess(text: &str) -> String {
         text = text.replace(symbol, "");
     }
 
-    text = text.replace(" , ", ",");
-    text = text.replace(" . ", ".");
-    text = text.replace(" ! ", "!");
-    text = text.replace(" ? ", "?");
-    text = text.replace(" ; ", ";");
-    text = text.replace(" : ", ":");
+    // Drop only the space before the mark: keeping the one after it avoids gluing words.
+    text = text.replace(" , ", ", ");
+    text = text.replace(" . ", ". ");
+    text = text.replace(" ! ", "! ");
+    text = text.replace(" ? ", "? ");
+    text = text.replace(" ; ", "; ");
+    text = text.replace(" : ", ": ");
     text = text.replace(" ' ", "'");
 
     while text.contains("\"\"") {
@@ -213,9 +169,6 @@ pub fn common_preprocess(text: &str) -> String {
     }
     while text.contains("''") {
         text = text.replace("''", "'");
-    }
-    while text.contains("``") {
-        text = text.replace("``", "`");
     }
 
     static WHITESPACE_RE: OnceLock<Regex> = OnceLock::new();
@@ -237,15 +190,9 @@ pub fn split_sentences_generic(text: &str, punc_regex: &Regex, abbreviations: &[
     
     for m in matches {
         let before_punc = &text[last_end..m.start()];
-        let mut is_abbrev = false;
         let punc_char = m.as_str().chars().next().unwrap();
-        for abbrev in abbreviations {
-            let combined = format!("{}{}", before_punc.trim(), punc_char);
-            if combined.ends_with(abbrev) {
-                is_abbrev = true;
-                break;
-            }
-        }
+        let combined = format!("{}{}", before_punc.trim(), punc_char);
+        let is_abbrev = abbreviations.iter().any(|abbrev| combined.ends_with(abbrev));
         
         if !is_abbrev {
             sentences.push(text[last_end..m.end()].to_string());

@@ -1,11 +1,10 @@
 use regex::Regex;
 use std::sync::OnceLock;
-use once_cell::sync::Lazy;
 use super::{common_preprocess, split_sentences_generic, LanguageNormalizer};
 
 pub struct KoreanNormalizer;
 
-pub static KOREAN_NORMALIZER: Lazy<KoreanNormalizer> = Lazy::new(|| KoreanNormalizer);
+pub static KOREAN_NORMALIZER: KoreanNormalizer = KoreanNormalizer;
 
 impl LanguageNormalizer for KoreanNormalizer {
     fn preprocess(&self, text: &str) -> String {
@@ -21,9 +20,5 @@ impl LanguageNormalizer for KoreanNormalizer {
 
     fn max_chunk_len(&self) -> usize {
         120
-    }
-
-    fn should_wrap_tags(&self) -> bool {
-        true
     }
 }

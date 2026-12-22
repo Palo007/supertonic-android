@@ -1,39 +1,48 @@
 package com.brahmadeo.supertonic.tts.utils
 
+import java.io.Closeable
 import java.io.File
-import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 object WavUtils {
-    fun saveWav(file: File, pcmData: ByteArray, sampleRate: Int = 44100, channels: Int = 1, bitsPerSample: Int = 16) {
-        val dataSize = pcmData.size
-        val byteRate = sampleRate * channels * bitsPerSample / 8
-        val blockAlign = channels * bitsPerSample / 8
-        
-        val header = ByteArray(44)
-        val buffer = ByteBuffer.wrap(header)
-        buffer.order(ByteOrder.LITTLE_ENDIAN)
-        
-        buffer.put("RIFF".toByteArray())
-        buffer.putInt(36 + dataSize) // ChunkSize
-        buffer.put("WAVE".toByteArray())
-        
-        buffer.put("fmt ".toByteArray())
-        buffer.putInt(16) // Subchunk1Size
-        buffer.putShort(1.toShort()) // AudioFormat (PCM)
-        buffer.putShort(channels.toShort())
-        buffer.putInt(sampleRate)
-        buffer.putInt(byteRate)
-        buffer.putShort(blockAlign.toShort())
-        buffer.putShort(bitsPerSample.toShort())
-        
-        buffer.put("data".toByteArray())
-        buffer.putInt(dataSize)
-        
-        FileOutputStream(file).use { fos ->
-            fos.write(header)
-            fos.write(pcmData)
+    private const val HEADER_SIZE = 44
+
+    /**
+     * Streams 16-bit mono PCM to a WAV file, so a long export never sits in memory. The file is only
+     * valid after [close]: write to a temporary name without ".wav" and rename it when all went well.
+     */
+    class WavWriter(file: File, private val sampleRate: Int) : Closeable {
+        private val out = RandomAccessFile(file, "rw").apply {
+            setLength(0)
+            seek(HEADER_SIZE.toLong())
+        }
+
+        fun write(pcm: ByteArray) = out.write(pcm)
+
+        /** Writes the header, which needs the final size. */
+        override fun close() = out.use {
+            val dataSize = (it.length() - HEADER_SIZE).coerceAtLeast(0).toInt()
+            it.seek(0)
+            it.write(header(dataSize, sampleRate))
         }
     }
+
+    private fun header(dataSize: Int, sampleRate: Int): ByteArray =
+        ByteBuffer.allocate(HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray())
+            .putInt(HEADER_SIZE - 8 + dataSize) // ChunkSize
+            .put("WAVE".toByteArray())
+            .put("fmt ".toByteArray())
+            .putInt(16) // Subchunk1Size
+            .putShort(1) // AudioFormat (PCM)
+            .putShort(1) // Channels
+            .putInt(sampleRate)
+            .putInt(sampleRate * 2) // Bytes per second
+            .putShort(2) // Bytes per frame
+            .putShort(16) // Bits per sample
+            .put("data".toByteArray())
+            .putInt(dataSize)
+            .array()
 }

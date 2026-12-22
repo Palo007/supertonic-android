@@ -1,11 +1,10 @@
 use regex::Regex;
 use std::sync::OnceLock;
-use once_cell::sync::Lazy;
 use super::{common_preprocess, check_and_add_ending_punctuation, split_sentences_generic, LanguageNormalizer};
 
 pub struct JapaneseNormalizer;
 
-pub static JAPANESE_NORMALIZER: Lazy<JapaneseNormalizer> = Lazy::new(|| JapaneseNormalizer);
+pub static JAPANESE_NORMALIZER: JapaneseNormalizer = JapaneseNormalizer;
 
 impl LanguageNormalizer for JapaneseNormalizer {
     fn preprocess(&self, text: &str) -> String {
@@ -22,9 +21,5 @@ impl LanguageNormalizer for JapaneseNormalizer {
 
     fn max_chunk_len(&self) -> usize {
         120
-    }
-
-    fn should_wrap_tags(&self) -> bool {
-        true
     }
 }

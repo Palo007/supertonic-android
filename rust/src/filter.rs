@@ -2,6 +2,8 @@
 // Audio Processing Filters (Low-Pass, High-Shelf, De-Esser, Noise Gate)
 // ============================================================================
 
+use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
+
 #[derive(Debug, Clone)]
 pub struct BiquadFilter {
     b0: f32,
@@ -16,22 +18,8 @@ pub struct BiquadFilter {
 }
 
 impl BiquadFilter {
-    pub fn new_low_pass(sample_rate: f32, cutoff: f32) -> Self {
-        // Clamp cutoff to prevent instability or division by zero near or above Nyquist frequency
-        let cutoff = cutoff.clamp(1.0, sample_rate * 0.49);
-        // Butterworth low-pass filter (Q = 0.7071)
-        let w0 = 2.0 * std::f32::consts::PI * cutoff / sample_rate;
-        let sin_w0 = w0.sin();
-        let cos_w0 = w0.cos();
-        let alpha = sin_w0 / 1.41421356; // Q = 0.7071
-
-        let b0 = (1.0 - cos_w0) / 2.0;
-        let b1 = 1.0 - cos_w0;
-        let b2 = (1.0 - cos_w0) / 2.0;
-        let a0 = 1.0 + alpha;
-        let a1 = -2.0 * cos_w0;
-        let a2 = 1.0 - alpha;
-
+    /// Normalizes the coefficients by `a0`; the filter state starts at zero.
+    fn from_coeffs(b0: f32, b1: f32, b2: f32, a0: f32, a1: f32, a2: f32) -> Self {
         Self {
             b0: b0 / a0,
             b1: b1 / a0,
@@ -43,6 +31,25 @@ impl BiquadFilter {
             y1: 0.0,
             y2: 0.0,
         }
+    }
+
+    pub fn new_low_pass(sample_rate: f32, cutoff: f32) -> Self {
+        // Clamp cutoff to prevent instability or division by zero near or above Nyquist frequency
+        let cutoff = cutoff.clamp(1.0, sample_rate * 0.49);
+        // Butterworth low-pass filter (Q = 0.7071)
+        let w0 = 2.0 * std::f32::consts::PI * cutoff / sample_rate;
+        let sin_w0 = w0.sin();
+        let cos_w0 = w0.cos();
+        let alpha = sin_w0 / SQRT_2; // Q = 0.7071
+
+        let b0 = (1.0 - cos_w0) / 2.0;
+        let b1 = 1.0 - cos_w0;
+        let b2 = (1.0 - cos_w0) / 2.0;
+        let a0 = 1.0 + alpha;
+        let a1 = -2.0 * cos_w0;
+        let a2 = 1.0 - alpha;
+
+        Self::from_coeffs(b0, b1, b2, a0, a1, a2)
     }
 
     pub fn new_high_pass(sample_rate: f32, cutoff: f32) -> Self {
@@ -52,7 +59,7 @@ impl BiquadFilter {
         let w0 = 2.0 * std::f32::consts::PI * cutoff / sample_rate;
         let sin_w0 = w0.sin();
         let cos_w0 = w0.cos();
-        let alpha = sin_w0 / 1.41421356; // Q = 0.7071
+        let alpha = sin_w0 / SQRT_2; // Q = 0.7071
 
         let b0 = (1.0 + cos_w0) / 2.0;
         let b1 = -(1.0 + cos_w0);
@@ -61,17 +68,7 @@ impl BiquadFilter {
         let a1 = -2.0 * cos_w0;
         let a2 = 1.0 - alpha;
 
-        Self {
-            b0: b0 / a0,
-            b1: b1 / a0,
-            b2: b2 / a0,
-            a1: a1 / a0,
-            a2: a2 / a0,
-            x1: 0.0,
-            x2: 0.0,
-            y1: 0.0,
-            y2: 0.0,
-        }
+        Self::from_coeffs(b0, b1, b2, a0, a1, a2)
     }
 
     pub fn new_high_shelf(sample_rate: f32, cutoff: f32, gain_db: f32) -> Self {
@@ -81,7 +78,7 @@ impl BiquadFilter {
         let w0 = 2.0 * std::f32::consts::PI * cutoff / sample_rate;
         let sin_w0 = w0.sin();
         let cos_w0 = w0.cos();
-        let alpha = sin_w0 * 0.70710678; // Q = 0.7071 (S = 1.0)
+        let alpha = sin_w0 * FRAC_1_SQRT_2; // Q = 0.7071 (S = 1.0)
         let two_sqrt_a_alpha = 2.0 * a_db.sqrt() * alpha;
 
         let b0 = a_db * ((a_db + 1.0) + (a_db - 1.0) * cos_w0 + two_sqrt_a_alpha);
@@ -91,17 +88,7 @@ impl BiquadFilter {
         let a1 = 2.0 * ((a_db - 1.0) - (a_db + 1.0) * cos_w0);
         let a2 = (a_db + 1.0) - (a_db - 1.0) * cos_w0 - two_sqrt_a_alpha;
 
-        Self {
-            b0: b0 / a0,
-            b1: b1 / a0,
-            b2: b2 / a0,
-            a1: a1 / a0,
-            a2: a2 / a0,
-            x1: 0.0,
-            x2: 0.0,
-            y1: 0.0,
-            y2: 0.0,
-        }
+        Self::from_coeffs(b0, b1, b2, a0, a1, a2)
     }
 
     pub fn new_band_pass(sample_rate: f32, center_freq: f32, q: f32) -> Self {
@@ -119,17 +106,7 @@ impl BiquadFilter {
         let a1 = -2.0 * cos_w0;
         let a2 = 1.0 - alpha;
 
-        Self {
-            b0: b0 / a0,
-            b1: b1 / a0,
-            b2: b2 / a0,
-            a1: a1 / a0,
-            a2: a2 / a0,
-            x1: 0.0,
-            x2: 0.0,
-            y1: 0.0,
-            y2: 0.0,
-        }
+        Self::from_coeffs(b0, b1, b2, a0, a1, a2)
     }
 
     #[inline]

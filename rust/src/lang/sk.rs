@@ -1,7 +1,6 @@
 use regex::Regex;
 use std::collections::HashSet;
-use std::sync::OnceLock;
-use once_cell::sync::Lazy;
+use std::sync::{LazyLock, OnceLock};
 use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization;
 use super::{common_preprocess, check_and_add_ending_punctuation, LanguageNormalizer};
@@ -19,7 +18,7 @@ struct Abbrevs {
     spaced: Vec<String>,
 }
 
-static ABBREVS: Lazy<Abbrevs> = Lazy::new(|| {
+static ABBREVS: LazyLock<Abbrevs> = LazyLock::new(|| {
     let json_str = include_str!("configs/sk.json");
     let cfg: SlovakConfig = serde_json::from_str(json_str).expect("Failed to parse sk.json");
     let mut tokens = HashSet::new();
@@ -37,7 +36,7 @@ static ABBREVS: Lazy<Abbrevs> = Lazy::new(|| {
 
 pub struct SlovakNormalizer;
 
-pub static SLOVAK_NORMALIZER: Lazy<SlovakNormalizer> = Lazy::new(|| SlovakNormalizer);
+pub static SLOVAK_NORMALIZER: SlovakNormalizer = SlovakNormalizer;
 
 /// `dot` is the byte index of a '.'; is it a real sentence end?
 fn dot_ends_sentence(text: &str, dot: usize) -> bool {
@@ -70,7 +69,10 @@ fn dot_ends_sentence(text: &str, dot: usize) -> bool {
     }
 
     // spaced abbreviations such as "t. j." or "s. r. o."
-    let head: String = text[..after_dot].to_lowercase().nfkd().collect();
+    // Only the tail is looked at (longer than any spaced abbreviation): lowercasing the whole
+    // prefix for every dot is quadratic in the block length.
+    let from = text.floor_char_boundary(after_dot.saturating_sub(32));
+    let head: String = text[from..after_dot].to_lowercase().nfkd().collect();
     for sp in &ABBREVS.spaced {
         if head.ends_with(sp.as_str()) {
             let before = head[..head.len() - sp.len()].chars().next_back();
@@ -115,10 +117,6 @@ impl LanguageNormalizer for SlovakNormalizer {
 
     fn max_chunk_len(&self) -> usize {
         300
-    }
-
-    fn should_wrap_tags(&self) -> bool {
-        true
     }
 }
 

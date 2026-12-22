@@ -1,24 +1,21 @@
 use regex::Regex;
-use std::sync::OnceLock;
-use std::collections::BTreeMap;
-use once_cell::sync::Lazy;
+use std::sync::{LazyLock, OnceLock};
 use serde::Deserialize;
 use super::{common_preprocess, check_and_add_ending_punctuation, split_sentences_generic, LanguageNormalizer};
 
 #[derive(Deserialize)]
 struct FrenchConfig {
-    replacements: BTreeMap<String, String>,
     abbreviations: Vec<String>,
 }
 
-static FRENCH_CONFIG: Lazy<FrenchConfig> = Lazy::new(|| {
+static FRENCH_CONFIG: LazyLock<FrenchConfig> = LazyLock::new(|| {
     let json_str = include_str!("configs/fr.json");
     serde_json::from_str(json_str).expect("Failed to parse fr.json")
 });
 
 pub struct FrenchNormalizer;
 
-pub static FRENCH_NORMALIZER: Lazy<FrenchNormalizer> = Lazy::new(|| FrenchNormalizer);
+pub static FRENCH_NORMALIZER: FrenchNormalizer = FrenchNormalizer;
 
 impl LanguageNormalizer for FrenchNormalizer {
     fn preprocess(&self, text: &str) -> String {
@@ -41,10 +38,6 @@ impl LanguageNormalizer for FrenchNormalizer {
         let punc_end_re = PUNC_END_RE.get_or_init(|| Regex::new(r"\s+([!?:;])$").unwrap());
         text = punc_end_re.replace_all(&text, "$1").to_string();
         
-        for (from, to) in &FRENCH_CONFIG.replacements {
-            text = text.replace(from, to);
-        }
-        
         let cleaned = common_preprocess(&text);
         check_and_add_ending_punctuation(cleaned)
     }
@@ -59,9 +52,5 @@ impl LanguageNormalizer for FrenchNormalizer {
 
     fn max_chunk_len(&self) -> usize {
         300
-    }
-
-    fn should_wrap_tags(&self) -> bool {
-        true
     }
 }

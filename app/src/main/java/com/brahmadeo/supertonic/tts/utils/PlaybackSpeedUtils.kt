@@ -1,6 +1,6 @@
 package com.brahmadeo.supertonic.tts.utils
 
-import com.brahmadeo.supertonic.tts.SupertonicTTS
+import android.content.SharedPreferences
 
 object PlaybackSpeedUtils {
     const val MIN_PLAYBACK_SPEED = 0.5f
@@ -21,8 +21,9 @@ object PlaybackSpeedUtils {
         return speed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
     }
 
-    fun clampSynthesisSpeed(speed: Float): Float =
-        speed.coerceIn(SupertonicTTS.MIN_SPEED, SupertonicTTS.MAX_NEURAL_SPEED)
+    /** A speed from the settings, safe to use whatever was saved. */
+    fun readSaved(prefs: SharedPreferences, key: String, default: Float = DEFAULT_PLAYBACK_SPEED): Float =
+        clampPlaybackSpeed(prefs.getFloat(key, default), default)
 
     fun isHighSpeed(speed: Float): Boolean =
         speed > HIGH_SPEED_THRESHOLD

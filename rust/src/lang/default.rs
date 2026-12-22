@@ -21,8 +21,4 @@ impl LanguageNormalizer for DefaultNormalizer {
     fn max_chunk_len(&self) -> usize {
         300
     }
-
-    fn should_wrap_tags(&self) -> bool {
-        true
-    }
 }
