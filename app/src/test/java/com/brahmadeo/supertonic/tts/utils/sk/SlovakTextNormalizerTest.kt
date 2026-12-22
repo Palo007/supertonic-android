@@ -214,8 +214,51 @@ class SlovakTextNormalizerTest {
         )
     }
 
+    @Test fun ordinals_after_a_preposition() {
+        check(
+            "z 2. nástupišťa" to "z druhého nástupišťa",
+            "od 3. miesta" to "od tretieho miesta",
+            "počas 2. polčasu" to "počas druhého polčasu",
+            "do 3. triedy" to "do tretej triedy",
+            "z 21. kapitoly" to "z dvadsiatej prvej kapitoly",
+            "z 2. svetovej vojny" to "z druhej svetovej vojny",
+            "v 1. polroku" to "v prvom polroku",
+            "V 3. ročníku" to "V treťom ročníku",
+            "v 19. storočí" to "v devätnástom storočí",
+            "na 5. poschodí" to "na piatom poschodí",
+            "v 2. svetovej vojne" to "v druhej svetovej vojne",
+        )
+    }
+
+    // --- degrees and titles ---
+    @Test fun degrees() {
+        check(
+            "vonku je -3 °C." to "vonku je mínus tri stupne Celzia.",
+            "Bude 1 °C až 25°C" to "Bude jeden stupeň Celzia až dvadsaťpäť stupňov Celzia",
+            "3-5 °C" to "tri až päť stupňov Celzia",
+            "3 – 5 °C" to "tri až päť stupňov Celzia",
+            "0 °C" to "nula stupňov Celzia",
+            "36,6 °C" to "tridsaťšesť celých šesť stupňa Celzia",
+            "uhol 90°" to "uhol deväťdesiat stupňov",
+            "5°Celzia" to "päť stupňov Celzia",
+        )
+    }
+
+    @Test fun titles_before_a_name() {
+        check(
+            "Ing. Kováčová povedala" to "Inžinierka Kováčová povedala",
+            "Ing. Novák. Potom prišla Jana Nová" to "Inžinier Novák. Potom prišla Jana Nová",
+            "MUDr. Jana Horská" to "Doktorka Jana Horská",
+            "doc. Ing. Peter Novotný" to "docent Inžinier Peter Novotný",
+            "od Ing. Nováka" to "od Ing. Nováka",
+            "s Ing. Novákom" to "s Ing. Novákom",
+            "Ing. Kováčovej" to "Ing. Kováčovej",
+            "je Ing. a pracuje" to "je Ing. a pracuje",
+        )
+    }
+
     @Test fun unsafe_ordinals_keep_digits() {
-        for (t in listOf("v 3. rade", "od 3. miesta", "na 5. mieste", "vidím 3. osobu", "3. chlapa")) {
+        for (t in listOf("v 3. rade", "na 5. mieste", "na 2. stranu", "v 2. nedeľu", "z 2. miest", "2. a 3. miesta", "vidím 3. osobu", "3. chlapa")) {
             assertEquals(t, t, sk(t))
         }
     }

@@ -11,8 +11,8 @@ import java.util.regex.Pattern
  *
  * Guiding rule: digits stay digits unless the spoken form is decidable from the
  * digits alone. Rule order (do not reorder): dates, ordinals, times, thousands,
- * currency, percent, magnitudes, decimals, abbreviations, bare numbers, space
- * run collapse. Pure JVM, no android.* imports.
+ * currency, degrees, percent, magnitudes, decimals, titles, abbreviations, bare
+ * numbers, space run collapse. Pure JVM, no android.* imports.
  */
 object SlovakTextNormalizer {
 
@@ -71,6 +71,8 @@ object SlovakTextNormalizer {
     private val SYMBOL_TO_CODE = mapOf("€" to "EUR", "$" to "USD", "£" to "GBP", "Kč" to "CZK")
     private val CURRENCY_GENDER = mapOf("EUR" to 'n', "USD" to 'm', "GBP" to 'f', "CZK" to 'f')
     private val SK_PERCENT = arrayOf("percento", "percentá", "percent", "percenta")
+    private val SK_DEGREE = arrayOf("stupeň", "stupne", "stupňov", "stupňa")
+    private val DEGREE_SCALE = mapOf("C" to " Celzia", "F" to " Fahrenheita")
     private val SK_MAGNITUDE = mapOf(
         "mil" to arrayOf("milión", "milióny", "miliónov", "milióna"),
         "mld" to arrayOf("miliarda", "miliardy", "miliárd", "miliardy"),
@@ -88,6 +90,19 @@ object SlovakTextNormalizer {
         "tj." to "to jest",
         "tzn." to "to znamená",
         "napr." to "napríklad",
+    )
+
+    /** Titles before a name (masculine, feminine). */
+    private val TITLES = mapOf(
+        "Ing" to ("inžinier" to "inžinierka"),
+        "Mgr" to ("magister" to "magisterka"),
+        "MUDr" to ("doktor" to "doktorka"),
+        "JUDr" to ("doktor" to "doktorka"),
+        "PhDr" to ("doktor" to "doktorka"),
+        "RNDr" to ("doktor" to "doktorka"),
+        "Dr" to ("doktor" to "doktorka"),
+        "prof" to ("profesor" to "profesorka"),
+        "doc" to ("docent" to "docentka"),
     )
 
     private val DAY_UNITS = arrayOf(
@@ -135,6 +150,11 @@ object SlovakTextNormalizer {
         namiesto pomocou prostredníctvom ponad popod spod spoza spomedzi dňa
     """.trim().split(Regex("\\s+")).toSet()
 
+    private val GENITIVE_PREPOSITIONS = setOf("z", "zo", "do", "od", "bez", "u", "podľa", "počas", "okolo", "okrem")
+    private val LOCATIVE_PREPOSITIONS = setOf("v", "vo", "pri", "na", "po", "o")
+    /** "v 2. nedeľu" is an accusative, unlike "v 2. polroku". */
+    private val WEEKDAYS_ACC = setOf("stredu", "sobotu", "nedeľu")
+
     // ------------------------------------------------------------------
     // patterns (all Unicode-aware; \d \w \b \s must not be ASCII-only)
     // ------------------------------------------------------------------
@@ -158,6 +178,14 @@ object SlovakTextNormalizer {
     private val CODE_AFTER_RE = re("($AMOUNT)[$SPACES]?(EUR|USD|GBP|CZK)\\b")
     private val CODE_BEFORE_RE = re("\\b(EUR|USD|GBP|CZK)[$SPACES]?($AMOUNT)")
     private val PERCENT_RE = re("($AMOUNT)[$SPACES]?%")
+    // Optional start of a range, optional glued minus sign, amount, optional scale.
+    private val DEGREE_RE =
+        re("(?<![\\w.,])(?:($AMOUNT)[$SPACES]?[-–][$SPACES]?|([-−–]))?($AMOUNT)[$SPACES]?°(?:[$SPACES]?([CF])(?!\\w))?")
+    private val TITLE_RE = run {
+        val title = "(?:${TITLES.keys.joinToString("|")})\\."
+        val name = "\\p{Lu}[\\p{L}-]*"
+        re("(?<!\\w)(${TITLES.keys.joinToString("|")})\\.(?=[$SPACES]+(?:(?:$title|\\p{Lu}\\.|$name)[$SPACES]+)*($name))")
+    }
     private val MAGNITUDE_RE = re("($AMOUNT)[$SPACES]?(mil|mld)\\.", ignoreCase = true)
     // Uppercase M only (lowercase m = meters); glued or one space, not followed by a word char.
     private val MAGNITUDE_M_RE = re("(?<!\\w)($AMOUNT)[$SPACES]?M(?!\\w)(?!\\.[$SPACES]+\\p{Lu})")
@@ -166,6 +194,8 @@ object SlovakTextNormalizer {
     private val CENTS_RE = re("(\\d+)[.,](\\d{2})")
     private val SK_ORDINAL_RE = re("(?<!\\d)(\\d{1,2})\\.[$SPACES]+([^\\W\\d_]+)")
     private val WORD_BEFORE_RE = re("([^\\W\\d_]+)[$SPACES]*$").toPattern() // needs region()
+    private val GENITIVE_END_RE = re("[eé]ho(?!\\w)")
+    private val FEMININE_END_RE = re("(?:ia|a|á)(?!\\w)")
     private val DIGITS_RE = re("\\d+")
     private const val JOINERS = ".,:/-"
 
@@ -249,6 +279,29 @@ object SlovakTextNormalizer {
         return "${ORD_NOM.getValue(tens * 10)[gender]} ${ORD_NOM.getValue(unit)[gender]}"
     }
 
+    /** Only where the preposition and the ending leave one form: "z 2. nástupišťa", "v 1. polroku", "do 3. triedy". */
+    private fun ordinalAfter(preposition: String, value: Int, word: String): String? {
+        val isAdjectiveF = word.endsWith("ej")
+        val last = word.last()
+        return when (preposition) {
+            in GENITIVE_PREPOSITIONS -> when {
+                isAdjectiveF || last in "yei" -> ordinalFeminineOblique(value)
+                last in "au" || word.endsWith("ho") -> dayOrdinal(value)
+                else -> null
+            }
+            in LOCATIVE_PREPOSITIONS -> when {
+                isAdjectiveF -> ordinalFeminineOblique(value)
+                last == 'í' || word.endsWith("om") ||
+                    (last == 'u' && preposition in setOf("v", "vo", "pri") && word !in WEEKDAYS_ACC) ->
+                    dayOrdinal(value).replace("tretieho", "treťom").replace(GENITIVE_END_RE, "om")
+                else -> null
+            }
+            else -> null
+        }
+    }
+
+    private fun ordinalFeminineOblique(value: Int): String? = ordinalNom(value, 1)?.replace(FEMININE_END_RE, "ej")
+
     private fun ordinals(text: String): String = SK_ORDINAL_RE.replace(text) { m ->
         val value = m.groupValues[1].toInt()
         val word = m.groupValues[2]
@@ -258,10 +311,18 @@ object SlovakTextNormalizer {
         val month = MONTHS_BY_PLAIN[LanguageDetector.stripDiacritics(word.lowercase())]
         if (month != null) return@replace "${dayOrdinal(value)} $month"
 
-        // 2. nominative noun with no governing preposition
+        // "2. a 3. miesto", "2. až 5. miesto": the noun comes later
+        if (word.length < 3 || word == "alebo") return@replace m.value
+
+        // 2. a noun after a preposition
         val bm = WORD_BEFORE_RE.matcher(text)
         bm.region(0, m.range.first)
-        if (bm.find() && bm.group(1)!!.lowercase() in PREPOSITIONS) return@replace m.value
+        val preposition = if (bm.find()) bm.group(1)!!.lowercase() else ""
+        if (preposition in PREPOSITIONS) {
+            return@replace ordinalAfter(preposition, value, word)?.let { "$it $word" } ?: m.value
+        }
+
+        // 3. nominative noun
         val last = word[word.length - 1].lowercaseChar()
         val gender: Int? = when {
             last == 'a' -> nounAGender(word)
@@ -310,6 +371,13 @@ object SlovakTextNormalizer {
         return CODE_BEFORE_RE.replace(text) { m -> money(m.groupValues[2], m.groupValues[1]) }
     }
 
+    private fun degrees(text: String): String = DEGREE_RE.replace(text) { m ->
+        val (from, minus, amount, scale) = m.destructured
+        val start = if (from.isNotEmpty()) "${spellAmount(from, 'm')} až " else if (minus.isNotEmpty()) "mínus " else ""
+        val gap = if (text.getOrNull(m.range.last + 1)?.isLetterOrDigit() == true) " " else "" // "5°Celzia", "48°12'"
+        "$start${spellAmount(amount, 'm')} ${skForm(amount, SK_DEGREE)}${DEGREE_SCALE[scale].orEmpty()}$gap"
+    }
+
     private fun percent(text: String): String = PERCENT_RE.replace(text) { m ->
         val amount = m.groupValues[1]
         "${spellAmount(amount, 'n')} ${skForm(amount, SK_PERCENT)}"
@@ -335,6 +403,18 @@ object SlovakTextNormalizer {
         val frac = m.groupValues[2]
         val joiner = skForm(whole, arrayOf("celá", "celé", "celých", "celej"))
         "${spellInt(whole, 'f')} $joiner ${spellFraction(frac)}"
+    }
+
+    /** "Ing. Kováčová" -> "Inžinierka Kováčová". Other cases than the nominative keep the abbreviation. */
+    private fun titles(text: String): String = TITLE_RE.replace(text) { m ->
+        val (title, name) = m.destructured
+        val (masculine, feminine) = TITLES.getValue(title)
+        val said = when {
+            name.last() == 'á' -> feminine
+            name.last() in "aeéiíuúm" || name.endsWith("ej") || name.endsWith("ho") -> return@replace m.value
+            else -> masculine
+        }
+        if (title[0].isUpperCase()) said.replaceFirstChar { it.uppercaseChar() } else said
     }
 
     private fun abbreviations(text: String): String = SK_ABBREV_RE.replace(text) { m ->
@@ -375,9 +455,11 @@ object SlovakTextNormalizer {
         t = times(t)            // c
         t = thousands(t)        // d
         t = currency(t)         // e
+        t = degrees(t)          // e2
         t = percent(t)          // f
         t = magnitude(t)        // g
         t = decimals(t)         // h
+        t = titles(t)           // h2
         t = abbreviations(t)    // i
         t = bareNumbers(t)      // j
         return SPACE_RUN_RE.replace(t, " ") // k
