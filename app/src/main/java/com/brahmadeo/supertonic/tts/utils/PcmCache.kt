@@ -27,9 +27,7 @@ object PcmCache {
         sibilanceMode: Int,
         gain: Float
     ): String {
-        val styleStamp = stylePath.split(';').joinToString(",") { part ->
-            try { File(part).lastModified().toString() } catch (_: Exception) { "0" }
-        }
+        val styleStamp = stylePath.split(';').joinToString(",") { File(it).lastModified().toString() }
         return "${modelKey ?: "?"}|$lang|$stylePath|$styleStamp|$steps|$sibilanceMode|$gain|$text"
     }
 

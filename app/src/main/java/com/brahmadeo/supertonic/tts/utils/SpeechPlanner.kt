@@ -5,7 +5,11 @@ data class SpeechSpan(val text: String, val lang: String)
 
 /** Pure planner: decides the language per sentence and per clause-sized chunk. */
 object SpeechPlanner {
-    val AUTO_LANGS = setOf("sk", "en")
+    /** Max piece length (bytes) for the progressive first chunk (whole sentences only). */
+    const val PROGRESSIVE_MAX_LEN = 100
+    const val VOLUME_BOOST_FACTOR = 2.5f
+
+    private val AUTO_LANGS = setOf("sk", "en")
 
     private const val MIN_SENTENCE_WORDS = 8
     private const val MIN_PIECE_WORDS = 3
@@ -22,6 +26,22 @@ object SpeechPlanner {
 
     /** Auto detection only applies when the user's base language is sk or en. */
     fun isAutoCapable(baseLang: String): Boolean = baseLang in AUTO_LANGS
+
+    /** Languages whose first item may be spoken in whole-sentence pieces, to start sooner. */
+    fun isProgressive(lang: String): Boolean {
+        val l = lang.lowercase()
+        return !(l.startsWith("ko") || l.startsWith("ja") || l.startsWith("zh"))
+    }
+
+    /**
+     * Trimmed text plus " .", which keeps the diffusion model from cutting off the last word.
+     * Not for Korean; "" stays "".
+     */
+    fun withEndGuard(text: String, lang: String): String {
+        val trimmed = text.trim()
+        return if (trimmed.isEmpty() || trimmed.endsWith(" .") || lang.lowercase().startsWith("ko")) trimmed
+        else "$trimmed ."
+    }
 
     /** "sk" splitter knows both languages' abbreviations; otherwise the base language. */
     fun splitLang(baseLang: String, auto: Boolean): String =

@@ -10,6 +10,7 @@ import org.junit.Test
  */
 class LayoutPlannerTest {
     private val a = LayoutPlanner::annotate
+    private fun plan(text: String) = LayoutPlanner.blocks(a(text))
 
     @Test fun fenceLinesNeverJoined() =
         assertEquals("Text\n~~~js\nlet x\n~~~\nafter", a("Text\n~~~js\nlet x\n~~~\nafter"))
@@ -76,22 +77,22 @@ class LayoutPlannerTest {
 
     @Test fun slovakHeadingPlan() = assertEquals(
         listOf("# Nadpis" to 3, "Prvý odsek." to 2, "Druhý odsek." to 0),
-        LayoutPlanner.plan("# Nadpis\nPrvý odsek.\n\nDruhý odsek.")
+        plan("# Nadpis\nPrvý odsek.\n\nDruhý odsek.")
     )
 
     @Test fun hardWrappedSlovakIsOneBlock() = assertEquals(
         listOf("Toto je dlhá veta, ktorá pokračuje na ďalšom riadku." to 0),
-        LayoutPlanner.plan("Toto je dlhá veta, ktorá\npokračuje na ďalšom riadku.")
+        plan("Toto je dlhá veta, ktorá\npokračuje na ďalšom riadku.")
     )
 
     @Test fun slovakBulletsTwoBlocks() = assertEquals(
         listOf("- prvá položka" to 1, "- druhá položka" to 0),
-        LayoutPlanner.plan("- prvá položka\n- druhá položka")
+        plan("- prvá položka\n- druhá položka")
     )
 
     @Test fun windowsLineEndingsTreatedAsLf() {
-        assertEquals(LayoutPlanner.plan("a\nb\n\nc"), LayoutPlanner.plan("a\r\nb\r\n\r\nc"))
-        assertEquals(LayoutPlanner.plan("a\nb"), LayoutPlanner.plan("a\rb"))
+        assertEquals(plan("a\nb\n\nc"), plan("a\r\nb\r\n\r\nc"))
+        assertEquals(plan("a\nb"), plan("a\rb"))
         assertEquals("# T\n\n\nBody", LayoutPlanner.annotate("# T\r\nBody"))
     }
 }

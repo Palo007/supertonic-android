@@ -1,47 +1,39 @@
 package com.brahmadeo.supertonic.tts.service
 
+import android.media.AudioFormat
+import android.os.SystemClock
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
 import android.speech.tts.TextToSpeech
 import android.speech.tts.TextToSpeechService
 import android.speech.tts.Voice
 import android.util.Log
-import android.content.Context
-import android.os.Build
 import com.brahmadeo.supertonic.tts.SupertonicTTS
 import com.brahmadeo.supertonic.tts.utils.AssetManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
+import com.brahmadeo.supertonic.tts.utils.LexiconManager
+import com.brahmadeo.supertonic.tts.utils.TextNormalizer
+import com.brahmadeo.supertonic.tts.utils.TimeStretch
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
 import java.util.Locale
-import kotlin.time.Duration.Companion.milliseconds
 
+/** The app as a system voice, for other apps (TalkBack, Select to Speak, ebook readers). */
 class SupertonicTextToSpeechService : TextToSpeechService() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.Main + Job())
-    private var initJob: Job? = null
+    private val prefs by lazy { getSharedPreferences("SupertonicPrefs", MODE_PRIVATE) }
 
-    private val attributionContext: Context by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            createAttributionContext("supertonic_playback")
-        } else {
-            this
-        }
-    }
+    /** Of the request that runs now. The framework runs one at a time, but stops it from another thread. */
+    @Volatile private var token = SupertonicTTS.CancelToken()
 
     companion object {
-        const val VOLUME_BOOST_FACTOR = 2.5f
-        /** Max piece length (bytes) for the progressive first chunk (whole sentences only). */
-        const val PROGRESSIVE_MAX_LEN = 100
+        private const val TAG = "SupertonicTTSService"
+        /** Between the language and the style in a voice name: "sk-supertonic-F3". */
+        private const val VOICE_SEPARATOR = "-supertonic-"
+        private const val DEFAULT_VOICE = "F3.json"
+        private const val CHUNK_BYTES = 4096
+        /** Silence between pieces of one sentence, matching the native call() (0.1 s). */
+        private const val PIECE_SILENCE_SEC = 0.1f
         /** Fastest rate honoured from the system TTS slider / Select to Speak (model speed x stretch). */
-        const val MAX_SYSTEM_RATE = 4.0f
+        private const val MAX_SYSTEM_RATE = 4.0f
 
         private val LANGUAGE_CODE_MAP = mapOf(
             "en" to "en", "eng" to "en",
@@ -77,360 +69,146 @@ class SupertonicTextToSpeechService : TextToSpeechService() {
             "vi" to "vi", "vie" to "vi"
         )
 
-        /** Normalizes an ISO 639-1/639-2 language code or locale tag to a supported 2-letter code. */
-        internal fun normalizeLanguage(lang: String?): String {
-            val primarySubtag = lang?.trim()?.lowercase(Locale.ROOT)
-                ?.substringBefore('-')
-                ?.substringBefore('_')
-                ?: return "en"
-            return LANGUAGE_CODE_MAP[primarySubtag] ?: "en"
-        }
+        /** The 2-letter code of an ISO 639-1/639-2 language code or locale tag; null if no model speaks it. */
+        private fun languageOf(lang: String?): String? =
+            LANGUAGE_CODE_MAP[lang.orEmpty().trim().lowercase(Locale.ROOT).substringBefore('-').substringBefore('_')]
+
+        /** The same for a text that has to be read anyway. */
+        internal fun normalizeLanguage(lang: String?): String = languageOf(lang) ?: "en"
     }
 
     override fun onCreate() {
         super.onCreate()
-        Log.i("SupertonicTTS", "Service created")
-        com.brahmadeo.supertonic.tts.utils.LexiconManager.load(this)
-        com.brahmadeo.supertonic.tts.utils.TextNormalizer.ensureSlovakData(this)
-        
-        initJob = serviceScope.launch(Dispatchers.IO) {
-            copyAssets()
-            val prefs = attributionContext.getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-            val savedLang = prefs.getString("selected_lang", "en") ?: "en"
-            val preferredEngine = prefs.getString("preferred_model_engine", "default") ?: "default"
-            val modelVersion = AssetManager.resolveModelVersion(preferredEngine, savedLang)
-
-            val modelPath = File(filesDir, "$modelVersion/onnx").absolutePath
-            val libPath = applicationInfo.nativeLibraryDir + "/libonnxruntime.so"
-
-            SupertonicTTS.initialize(modelPath, libPath)
-        }
+        LexiconManager.load(this)
+        TextNormalizer.ensureSlovakData(this)
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        serviceScope.cancel()
-    }
+    private val preferredEngine: String get() = prefs.getString("preferred_model_engine", "default") ?: "default"
 
-    private fun getCurrentModelVersion(): String {
-        val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-        val preferredEngine = prefs.getString("preferred_model_engine", "default") ?: "default"
-        val savedLang = prefs.getString("selected_lang", "en") ?: "en"
-        return AssetManager.resolveModelVersion(preferredEngine, savedLang)
-    }
+    private fun modelFor(lang: String): String = AssetManager.versionFor(this, preferredEngine, lang)
 
     override fun onIsLanguageAvailable(lang: String?, country: String?, variant: String?): Int {
-        val language = normalizeLanguage(lang)
-        val prefs = attributionContext.getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-        val preferredEngine = prefs.getString("preferred_model_engine", "default") ?: "default"
-        val modelVersion = AssetManager.resolveModelVersion(preferredEngine, language)
-        
-        if (AssetManager.isLanguageSupported(modelVersion, language)) {
-            val modelDir = File(filesDir, "$modelVersion/onnx")
-            return if (modelDir.exists()) {
-                if (!country.isNullOrEmpty()) TextToSpeech.LANG_COUNTRY_AVAILABLE else TextToSpeech.LANG_AVAILABLE
-            } else {
-                TextToSpeech.LANG_MISSING_DATA
-            }
-        }
-        return TextToSpeech.LANG_NOT_SUPPORTED
-    }
-
-    override fun onGetLanguage(): Array<String> {
-        val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-        val selectedLang = prefs.getString("selected_lang", "en") ?: "en"
-        
-        return when(selectedLang) {
-            "ko" -> arrayOf("kor", "KOR", "")
-            "es" -> arrayOf("spa", "ESP", "")
-            "pt" -> arrayOf("por", "PRT", "")
-            "fr" -> arrayOf("fra", "FRA", "")
-            "ja" -> arrayOf("jpn", "JPN", "")
-            "ar" -> arrayOf("ara", "ARA", "")
-            "bg" -> arrayOf("bul", "BGR", "")
-            "cs" -> arrayOf("ces", "CZE", "")
-            "da" -> arrayOf("dan", "DNK", "")
-            "de" -> arrayOf("deu", "DEU", "")
-            "el" -> arrayOf("ell", "GRC", "")
-            "et" -> arrayOf("est", "EST", "")
-            "fi" -> arrayOf("fin", "FIN", "")
-            "hi" -> arrayOf("hin", "IND", "")
-            "hr" -> arrayOf("hrv", "HRV", "")
-            "hu" -> arrayOf("hun", "HUN", "")
-            "id" -> arrayOf("ind", "IDN", "")
-            "it" -> arrayOf("ita", "ITA", "")
-            "lt" -> arrayOf("lit", "LTU", "")
-            "lv" -> arrayOf("lav", "LVA", "")
-            "nl" -> arrayOf("nld", "NLD", "")
-            "pl" -> arrayOf("pol", "POL", "")
-            "ro" -> arrayOf("ron", "ROU", "")
-            "ru" -> arrayOf("rus", "RUS", "")
-            "sk" -> arrayOf("slk", "SVK", "")
-            "sl" -> arrayOf("slv", "SVN", "")
-            "sv" -> arrayOf("swe", "SWE", "")
-            "tr" -> arrayOf("tur", "TUR", "")
-            "uk" -> arrayOf("ukr", "UKR", "")
-            "vi" -> arrayOf("vie", "VNM", "")
-            else -> arrayOf("eng", "USA", "")
+        val language = languageOf(lang) ?: return TextToSpeech.LANG_NOT_SUPPORTED
+        val version = modelFor(language)
+        return when {
+            !AssetManager.isLanguageSupported(version, language) -> TextToSpeech.LANG_NOT_SUPPORTED
+            !AssetManager.isVersionReady(this, version) -> TextToSpeech.LANG_MISSING_DATA
+            country.isNullOrEmpty() -> TextToSpeech.LANG_AVAILABLE
+            else -> TextToSpeech.LANG_COUNTRY_AVAILABLE
         }
     }
 
-    override fun onLoadLanguage(lang: String?, country: String?, variant: String?): Int {
-        return onIsLanguageAvailable(lang, country, variant)
-    }
+    /** Abstract, but only called up to Android 4.2. */
+    override fun onGetLanguage(): Array<String> = arrayOf("eng", "USA", "")
+
+    override fun onLoadLanguage(lang: String?, country: String?, variant: String?): Int =
+        onIsLanguageAvailable(lang, country, variant)
 
     override fun onLoadVoice(voiceName: String?): Int {
-        if (voiceName == null) return TextToSpeech.ERROR
-        if (voiceName.contains("-supertonic-")) {
-            val langPrefix = voiceName.substringBefore("-supertonic-")
-            val styleName = voiceName.substringAfter("-supertonic-")
-            val prefs = attributionContext.getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-            val preferredEngine = prefs.getString("preferred_model_engine", "default") ?: "default"
-            val modelVersion = AssetManager.resolveModelVersion(preferredEngine, langPrefix)
-            if (AssetManager.isLanguageSupported(modelVersion, langPrefix)) {
-                val sanitizedStyleName = File(styleName).name
-                val file = File(filesDir, "$modelVersion/voice_styles/$sanitizedStyleName.json")
-                if (file.exists()) return TextToSpeech.SUCCESS
-            }
-        }
-        return TextToSpeech.ERROR
+        if (voiceName == null || VOICE_SEPARATOR !in voiceName) return TextToSpeech.ERROR
+        val lang = voiceName.substringBefore(VOICE_SEPARATOR)
+        val version = modelFor(lang)
+        // Only the file name counts, so a voice name can't point outside the folder.
+        val style = File(voiceDir(version), File(voiceName.substringAfter(VOICE_SEPARATOR)).name + ".json")
+        return if (AssetManager.isLanguageSupported(version, lang) && style.exists()) TextToSpeech.SUCCESS else TextToSpeech.ERROR
     }
 
     override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String {
-        val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-        val selected = prefs.getString("selected_voice", "F3.json") ?: "F3.json"
-        val voiceName = if (selected.endsWith(".json")) selected.substringBeforeLast(".") else selected
-        
-        val prefix = normalizeLanguage(lang)
-        return "$prefix-supertonic-$voiceName"
+        val selected = prefs.getString("selected_voice", DEFAULT_VOICE) ?: DEFAULT_VOICE
+        return normalizeLanguage(lang) + VOICE_SEPARATOR + selected.removeSuffix(".json")
     }
 
+    /** Every downloaded voice in every language of the model for the app's language. */
     override fun onGetVoices(): List<Voice> {
-        val modelVersion = getCurrentModelVersion()
-        val voicesList = mutableListOf<Voice>()
-        val voiceNames = mutableListOf("M1", "M2", "M3", "M4", "M5", "F1", "F2", "F3", "F4", "F5")
-
-        val voiceStyleDir = File(filesDir, "$modelVersion/voice_styles")
-        if (voiceStyleDir.exists()) {
-            val files = voiceStyleDir.listFiles { _, name -> name.endsWith(".json") }
-            files?.forEach { file ->
-                val nameWithoutExt = file.name.removeSuffix(".json")
-                if (!voiceNames.contains(nameWithoutExt)) {
-                    voiceNames.add(nameWithoutExt)
-                }
-            }
+        val version = modelFor(prefs.getString("selected_lang", "en") ?: "en")
+        if (!AssetManager.isVersionReady(this, version)) return emptyList()
+        val names = voiceDir(version).list().orEmpty().filter { it.endsWith(".json") }.map { it.removeSuffix(".json") }.sorted()
+        val langs = if (version == "v1") listOf("en") else AssetManager.V3_LANGUAGES.filter { it != "na" }
+        return langs.flatMap { lang ->
+            val locale = Locale.forLanguageTag(lang)
+            names.map { Voice(lang + VOICE_SEPARATOR + it, locale, Voice.QUALITY_VERY_HIGH, Voice.LATENCY_NORMAL, false, emptySet()) }
         }
-
-        val supportedLangs = when (modelVersion) {
-            "v1" -> listOf("en")
-            "v2" -> listOf("en", "ko", "es", "pt", "fr")
-            else -> listOf(
-                "en", "ko", "ja", "ar", "bg", "cs", "da", "de", "el", "es", "et", "fi", "fr", "hi", "hr",
-                "hu", "id", "it", "lt", "lv", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi"
-            )
-        }
-
-        val modelDir = File(filesDir, "$modelVersion/onnx")
-        if (modelDir.exists()) {
-            supportedLangs.forEach { langCode ->
-                val locale = Locale.forLanguageTag(langCode)
-                voiceNames.forEach { name ->
-                    voicesList.add(Voice("$langCode-supertonic-$name", locale, Voice.QUALITY_VERY_HIGH, Voice.LATENCY_NORMAL, false, setOf()))
-                }
-            }
-        }
-
-        return voicesList
     }
 
-    override fun onStop() {
-        SupertonicTTS.setCancelled(true)
-    }
+    private fun voiceDir(version: String) = File(filesDir, "$version/voice_styles")
 
-    private val textNormalizer = com.brahmadeo.supertonic.tts.utils.TextNormalizer()
-
-    private fun isProgressiveLang(lang: String): Boolean {
-        val l = lang.lowercase()
-        return !(l.startsWith("ko") || l.startsWith("ja") || l.startsWith("zh"))
-    }
+    override fun onStop() = token.cancel()
 
     override fun onSynthesizeText(request: SynthesisRequest?, callback: SynthesisCallback?) {
         if (request == null || callback == null) return
-        SupertonicTTS.setCancelled(false)
-        runBlocking {
-            withTimeoutOrNull(5000.milliseconds) {
-                initJob?.join()
-            }
+        val token = SupertonicTTS.CancelToken()
+        this.token = token
+        val done = try {
+            synthesize(request, callback, token)
+        } catch (e: Exception) { // an uncaught one would end the process, and with it the app's own player
+            Log.e(TAG, "Synthesis failed", e)
+            false
         }
-        val rawText = request.charSequenceText?.toString() ?: return
+        if (done && !token.isCancelled) callback.done() else callback.error()
+    }
+
+    /** False if nothing could be synthesized. */
+    private fun synthesize(request: SynthesisRequest, callback: SynthesisCallback, token: SupertonicTTS.CancelToken): Boolean {
+        val requestStart = SystemClock.elapsedRealtime()
+        val text = request.charSequenceText?.toString().orEmpty()
         // Requested rate (Android TTS settings / Select to Speak). The model only stays clean up to
         // ~1.5x and drops last words past that, so like the Windows reader it is asked for
         // min(rate, 1.5) / 1.25 and the rest is done by a pitch-preserving time-stretch.
-        val requestedRate = (request.speechRate / 100.0f).coerceIn(SupertonicTTS.MIN_SPEED, MAX_SYSTEM_RATE)
-        val effectiveSpeed = if (requestedRate <= 1.0f) requestedRate
-            else (minOf(requestedRate, 1.5f) / 1.25f).coerceIn(1.0f, SupertonicTTS.MAX_NEURAL_SPEED)
-        val stretchRate = requestedRate / effectiveSpeed
-        Log.i(SupertonicTTS.PERF_TAG, "tts_service request rate_raw=${request.speechRate} rate=$requestedRate model_speed=$effectiveSpeed stretch=$stretchRate lang=${request.language} caller_uid=${request.callerUid}")
-        callback.start(SupertonicTTS.getAudioSampleRate(), android.media.AudioFormat.ENCODING_PCM_16BIT, 1)
-        
-        val requestedVoice = request.voiceName
-        val requestedLang = normalizeLanguage(request.language)
-        val prefs = attributionContext.getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-        val preferredEngine = prefs.getString("preferred_model_engine", "default") ?: "default"
+        val rate = (request.speechRate / 100.0f).coerceIn(SupertonicTTS.MIN_SPEED, MAX_SYSTEM_RATE)
+        val modelSpeed = if (rate <= 1.0f) rate else (minOf(rate, 1.5f) / 1.25f).coerceIn(1.0f, SupertonicTTS.MAX_NEURAL_SPEED)
+        val stretch = rate / modelSpeed
+        Log.i(SupertonicTTS.PERF_TAG, "tts_service request rate_raw=${request.speechRate} rate=$rate model_speed=$modelSpeed stretch=$stretch lang=${request.language} caller_uid=${request.callerUid}")
 
-        val resolvedVersion = if (requestedVoice != null && requestedVoice.contains("-supertonic-")) {
-             val langPrefix = requestedVoice.substringBefore("-supertonic-")
-             AssetManager.resolveModelVersion(preferredEngine, langPrefix)
-        } else {
-             AssetManager.resolveModelVersion(preferredEngine, requestedLang)
-        }
-        // Slovak/English auto-detection needs a model that speaks both. English alone would pick
-        // the English-only v1 and Slovak text would be read by an English model, so use v3
-        // whenever detection is on, the request is sk/en and v3 is downloaded.
-        val autoForModel = com.brahmadeo.supertonic.tts.utils.TextNormalizer.isAutoLangEnabled(this)
-        val modelVersion = if (autoForModel &&
-            com.brahmadeo.supertonic.tts.utils.SpeechPlanner.isAutoCapable(requestedLang) &&
-            !AssetManager.isLanguageSupported(resolvedVersion, if (requestedLang == "en") "sk" else "en") &&
-            AssetManager.isVersionReady(this, "v3")
-        ) "v3" else resolvedVersion
-        
-        val voiceFile = if (requestedVoice != null && requestedVoice.contains("-supertonic-")) {
-            val fileName = requestedVoice.substringAfter("-supertonic-")
-            // Sanitize fileName to prevent path traversal
-            File(fileName).name + ".json"
-        } else {
-            prefs.getString("selected_voice", "F3.json") ?: "F3.json"
-        }
+        val lang = normalizeLanguage(request.language)
+        val voice = request.voiceName?.takeIf { VOICE_SEPARATOR in it }
+        val version = modelFor(voice?.substringBefore(VOICE_SEPARATOR) ?: lang)
+        val stylePath = AssetManager.stylePath(
+            this, version,
+            voice = voice?.let { it.substringAfter(VOICE_SEPARATOR) + ".json" } ?: prefs.getString("selected_voice", null) ?: DEFAULT_VOICE,
+            mixVoice = if (prefs.getBoolean("is_mixing_enabled", false)) prefs.getString("selected_voice_2", "M2.json") else null,
+            alpha = prefs.getFloat("mix_alpha", 0.5f)
+        )
+        val script = SpeechScript(this, version, text, lang, stylePath, prefs.getInt("diffusion_steps", 5), token)
+        if (!SupertonicTTS.initialize(script.modelPath)) return false
+        val sampleRate = SupertonicTTS.getAudioSampleRate() // of this model, so only now
+        callback.start(sampleRate, AudioFormat.ENCODING_PCM_16BIT, 1)
 
-        val voiceStyleDir = File(filesDir, "$modelVersion/voice_styles")
-        var stylePath = File(voiceStyleDir, voiceFile).absolutePath
-        
-        // Ensure stylePath is within the intended directory
-        if (!File(stylePath).canonicalPath.startsWith(voiceStyleDir.canonicalPath) || !File(stylePath).exists()) {
-            stylePath = File(voiceStyleDir, "F3.json").absolutePath
-        }
-        
-        // Handle Voice Mixing (Only if mixing is compatible with modelVersion)
-        val isMixing = prefs.getBoolean("is_mixing_enabled", false)
-        if (isMixing) {
-            val voice2 = prefs.getString("selected_voice_2", "M2.json") ?: "M2.json"
-            val stylePath2 = File(filesDir, "$modelVersion/voice_styles/$voice2").absolutePath
-            val alpha = prefs.getFloat("mix_alpha", 0.5f)
-            
-            if (File(stylePath).exists() && File(stylePath2).exists()) {
-                stylePath = "$stylePath;$stylePath2;$alpha"
+        fun deliver(pcm: ByteArray) {
+            for (offset in pcm.indices step CHUNK_BYTES) {
+                // Refused after a stop. It also covers a stop that came before this request had its token.
+                if (callback.audioAvailable(pcm, offset, minOf(CHUNK_BYTES, pcm.size - offset)) != TextToSpeech.SUCCESS) {
+                    return token.cancel()
+                }
             }
         }
 
-        val steps = prefs.getInt("diffusion_steps", 5)
-
-        // Ensure engine is initialized for the correct model
-        val modelPath = File(filesDir, "$modelVersion/onnx").absolutePath
-        val libPath = applicationInfo.nativeLibraryDir + "/libonnxruntime.so"
-        if (!SupertonicTTS.isInitialized(modelPath)) {
-            Log.i("SupertonicTTSService", "Reinitializing engine for $modelVersion at $modelPath")
-            SupertonicTTS.initialize(modelPath, libPath)
-        }
-        
-        try {
-            val autoLang = com.brahmadeo.supertonic.tts.utils.TextNormalizer.isAutoLangEnabled(this)
-            val ttsPlan = textNormalizer.splitWithPauses(
-                rawText, com.brahmadeo.supertonic.tts.utils.SpeechPlanner.splitLang(requestedLang, autoLang)
-            )
-            val sentences = ttsPlan.sentences
-            val ttsGap = com.brahmadeo.supertonic.tts.utils.TextNormalizer.sentenceGapSeconds(this)
-            val langSupported: (String) -> Boolean = { l -> AssetManager.isLanguageSupported(modelVersion, l) }
-            val sentenceLangs = com.brahmadeo.supertonic.tts.utils.SpeechPlanner.sentenceLangs(
-                sentences, requestedLang, autoLang, langSupported
-            )
-            val requestStart = android.os.SystemClock.elapsedRealtime()
-            var firstAudioLogged = false
-            fun deliver(data: ByteArray) {
-                if (!firstAudioLogged) {
+        val pieceSilence = ByteArray((sampleRate * PIECE_SILENCE_SEC / rate).toInt() * 2)
+        var hasAudio = false
+        var failed = false
+        for (index in 0 until script.size) {
+            val spans = script.spans(index)
+            if (spans.isEmpty()) continue
+            // A mixed-language sentence has one piece per span. Otherwise only the first sentence is
+            // split, into whole sentences, so that the first sound comes sooner.
+            val pieces = if (spans.size == 1 && !hasAudio) script.split(spans[0]) else spans
+            for ((i, piece) in pieces.withIndex()) {
+                val pcm = script.synthesize(piece, modelSpeed)
+                if (token.isCancelled) return false
+                if (pcm == null) {
+                    failed = true
+                    continue
+                }
+                if (!hasAudio) {
                     // Logged before audioAvailable(), which blocks while earlier audio plays out.
-                    firstAudioLogged = true
-                    Log.i(SupertonicTTS.PERF_TAG, "tts_service first_ready_ms=${android.os.SystemClock.elapsedRealtime() - requestStart} chars=${rawText.length}")
+                    hasAudio = true
+                    Log.i(SupertonicTTS.PERF_TAG, "tts_service first_ready_ms=${SystemClock.elapsedRealtime() - requestStart} chars=${text.length}")
                 }
-                var offset = 0
-                while (offset < data.size) {
-                    val length = 4096.coerceAtMost(data.size - offset)
-                    callback.audioAvailable(data, offset, length)
-                    offset += length
-                }
+                if (i > 0) deliver(pieceSilence)
+                deliver(TimeStretch.stretchPcm16(pcm, stretch))
             }
-            var success = true
-            for ((sentenceIndex, sentence) in sentences.withIndex()) {
-                if (SupertonicTTS.isCancelled()) { success = false; break }
-
-                val isAdvancedEnabled = prefs.getBoolean("is_advanced_normalization", false)
-                val sibilanceMode = prefs.getInt("sibilance_reduction_mode", 1)
-                val spans = textNormalizer.normalizeSpans(
-                    sentence, sentenceLangs.getOrElse(sentenceIndex) { requestedLang }, autoLang, isAdvancedEnabled, langSupported
-                )
-                if (spans.isEmpty()) continue
-
-                // Mixed-language sentence: one piece per span in its own language. Otherwise the
-                // progressive first chunk: whole-sentence pieces (Rust splitter), each handed to
-                // the framework as soon as it is ready, with the native 0.1 s gap in between.
-                val pieces = if (spans.size > 1) {
-                    spans
-                } else if (sentenceIndex == 0 && isProgressiveLang(spans[0].lang)) {
-                    SupertonicTTS.chunkTextMax(spans[0].text, spans[0].lang, PROGRESSIVE_MAX_LEN)
-                        .map { com.brahmadeo.supertonic.tts.utils.SpeechSpan(it, spans[0].lang) }
-                } else {
-                    spans
-                }
-                for ((pieceIndex, pieceSpan) in pieces.withIndex()) {
-                    if (SupertonicTTS.isCancelled()) { success = false; break }
-                    val piece = pieceSpan.text
-                    val audioData = SupertonicTTS.generateAudio(piece, pieceSpan.lang, stylePath, effectiveSpeed, 0.0f, steps, VOLUME_BOOST_FACTOR, null, sibilanceMode)
-                    if (audioData != null && audioData.isNotEmpty()) {
-                        if (pieceIndex > 0) {
-                            deliver(ByteArray(((SupertonicTTS.getAudioSampleRate() * 0.1f / requestedRate).toInt()) * 2))
-                        }
-                        deliver(com.brahmadeo.supertonic.tts.utils.TimeStretch.stretchPcm16(audioData, stretchRate))
-                    }
-                }
-                if (!success) break
-                if (sentenceIndex < sentences.size - 1) {
-                    // heard seconds at the requested rate, like the speech itself
-                    val gapFrames = (SupertonicTTS.getAudioSampleRate() * ttsGap * ttsPlan.pauses.getOrElse(sentenceIndex) { 1f } / requestedRate).toInt()
-                    if (gapFrames > 0) deliver(ByteArray(gapFrames * 2))
-                }
-            }
-            // A stop during the last piece is not seen by the checks above.
-            if (SupertonicTTS.isCancelled()) success = false
-            if (success) callback.done() else callback.error()
-        } finally {
-            // Isolation handled in SupertonicTTS
+            // In heard seconds at the requested rate, like the speech itself.
+            if (index < script.size - 1) deliver(script.pause(index, 1 / rate))
         }
-    }
-
-    private fun copyAssets() {
-        val filesDir = filesDir
-        val assetManager = assets
-
-        fun copyDir(assetPath: String, targetDir: File) {
-            if (!targetDir.exists()) targetDir.mkdirs()
-            val files = assetManager.list(assetPath) ?: return
-            for (filename in files) {
-                val fullAssetPath = "$assetPath/$filename"
-                val subFiles = assetManager.list(fullAssetPath)
-                if (!subFiles.isNullOrEmpty()) {
-                    copyDir(fullAssetPath, File(targetDir, filename))
-                } else {
-                    val file = File(targetDir, filename)
-                    try {
-                        assetManager.open(fullAssetPath).use { input ->
-                            FileOutputStream(file).use { output -> input.copyTo(output) }
-                        }
-                    } catch (_: IOException) { }
-                }
-            }
-        }
-
-        copyDir("v1", File(filesDir, "v1"))
-        copyDir("v2", File(filesDir, "v2"))
-        copyDir("v3", File(filesDir, "v3"))
+        return hasAudio || !failed
     }
 }

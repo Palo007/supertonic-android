@@ -20,6 +20,20 @@ class SpeechPlannerTest {
         assertEquals("de", SpeechPlanner.splitLang("de", true))
     }
 
+    @Test fun progressiveExceptKoreanJapaneseChinese() {
+        assertTrue(SpeechPlanner.isProgressive("sk"))
+        assertTrue(SpeechPlanner.isProgressive("en-US"))
+        for (l in listOf("ko", "KO-KR", "ja", "zh")) assertFalse(l, SpeechPlanner.isProgressive(l))
+    }
+
+    @Test fun endGuard() {
+        assertEquals("Ahoj svet .", SpeechPlanner.withEndGuard("  Ahoj svet\n", "sk"))
+        assertEquals("Hello. .", SpeechPlanner.withEndGuard("Hello.", "en"))
+        assertEquals("Hello .", SpeechPlanner.withEndGuard("Hello .", "en"))
+        assertEquals("안녕", SpeechPlanner.withEndGuard(" 안녕 ", "KO"))
+        assertEquals("", SpeechPlanner.withEndGuard(" \n", "en"))
+    }
+
     @Test fun pureSlovakIsOneSpan() {
         val s = "Dnes ráno som sa zobudil skoro a pripravil raňajky pre celú rodinu, ktorá ešte spala."
         assertEquals(listOf(SpeechSpan(s, "sk")), SpeechPlanner.spans(s, "sk", true, all))

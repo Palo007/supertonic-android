@@ -1,40 +1,40 @@
 package com.brahmadeo.supertonic.tts.utils
 
 import android.content.Context
+import android.util.AtomicFile
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.UUID
+import java.util.concurrent.Executors
 
 data class QueueItem(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
     val lang: String,
     val stylePath: String,
-    val speed: Float,
     val steps: Int = 5,
     val startIndex: Int = 0
 )
 
+/** What is read after the current text. Used on the main thread only; the file is written in the background. */
 object QueueManager {
-    private val queue = ArrayDeque<QueueItem>()
-    private var listeners = mutableListOf<(List<QueueItem>) -> Unit>()
-    private var appContext: Context? = null
     private const val FILE_NAME = "playback_queue.json"
+    private val queue = ArrayDeque<QueueItem>()
+    private val listeners = mutableListOf<(List<QueueItem>) -> Unit>()
+    private var file: AtomicFile? = null
+    private val io = Executors.newSingleThreadExecutor() // one thread keeps the writes in order
 
+    /** Loads the saved queue once per process: later the file can be older than the queue. */
     fun initialize(context: Context) {
-        appContext = context.applicationContext
-        loadQueue()
+        if (file != null) return
+        file = AtomicFile(File(context.applicationContext.filesDir, FILE_NAME)).also { load(it) }
     }
 
     fun add(item: QueueItem) {
         queue.addLast(item)
-        saveQueue()
-        notifyListeners()
-    }
-
-    fun addNext(item: QueueItem) {
-        queue.addFirst(item)
         saveQueue()
         notifyListeners()
     }
@@ -58,10 +58,6 @@ object QueueManager {
         notifyListeners()
     }
 
-    fun isEmpty(): Boolean = queue.isEmpty()
-
-    fun size(): Int = queue.size
-
     fun getList(): List<QueueItem> = queue.toList()
 
     fun addListener(listener: (List<QueueItem>) -> Unit) {
@@ -82,56 +78,51 @@ object QueueManager {
 
     private fun notifyListeners() {
         val list = getList()
-        listeners.forEach { it(list) }
+        listeners.toList().forEach { it(list) }
     }
 
     private fun saveQueue() {
-        val context = appContext ?: return
-        try {
-            val jsonArray = JSONArray()
-            queue.forEach { item ->
-                val obj = JSONObject()
-                obj.put("id", item.id)
-                obj.put("text", item.text)
-                obj.put("lang", item.lang)
-                obj.put("stylePath", item.stylePath)
-                obj.put("speed", item.speed.toDouble())
-                obj.put("steps", item.steps)
-                obj.put("startIndex", item.startIndex)
-                jsonArray.put(obj)
+        val file = file ?: return
+        val items = getList()
+        io.execute {
+            try {
+                val array = JSONArray()
+                for (item in items) {
+                    array.put(
+                        JSONObject()
+                            .put("id", item.id)
+                            .put("text", item.text)
+                            .put("lang", item.lang)
+                            .put("stylePath", item.stylePath)
+                            .put("steps", item.steps)
+                            .put("startIndex", item.startIndex)
+                    )
+                }
+                file.writeText(array.toString())
+            } catch (e: Exception) {
+                Log.e("QueueManager", "Saving the queue failed", e)
             }
-            val file = File(context.filesDir, FILE_NAME)
-            file.writeText(jsonArray.toString())
-        } catch (e: Exception) {
-            e.printStackTrace()
         }
     }
 
-    private fun loadQueue() {
-        val context = appContext ?: return
-        val file = File(context.filesDir, FILE_NAME)
-        if (!file.exists()) return
-
+    private fun load(file: AtomicFile) {
         try {
-            val jsonString = file.readText()
-            val jsonArray = JSONArray(jsonString)
-            queue.clear()
-            for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.getJSONObject(i)
+            val array = JSONArray(String(file.readFully()))
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
                 queue.add(QueueItem(
                     id = obj.optString("id", UUID.randomUUID().toString()),
                     text = obj.getString("text"),
                     lang = obj.getString("lang"),
                     stylePath = obj.getString("stylePath"),
-                    speed = obj.getDouble("speed").toFloat(),
                     steps = obj.optInt("steps", 5),
                     startIndex = obj.optInt("startIndex", 0)
                 ))
             }
-            // Don't notify here to avoid triggering listeners before UI is ready,
-            // but for initial load it might be fine.
+        } catch (_: FileNotFoundException) {
+            // nothing queued yet
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("QueueManager", "Loading the queue failed", e)
         }
     }
 }

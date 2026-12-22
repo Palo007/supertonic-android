@@ -1,11 +1,14 @@
 package com.brahmadeo.supertonic.tts.utils
 
 import android.content.Context
+import android.util.AtomicFile
+import android.util.Log
 import com.brahmadeo.supertonic.tts.R
 import com.brahmadeo.supertonic.tts.viewmodel.MainViewModel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -20,6 +23,7 @@ data class HistoryItem(
 )
 
 object HistoryManager {
+    private const val TAG = "HistoryManager"
     private const val FILE_NAME = "synthesis_history.json"
     private const val MAX_ITEMS = 100
     private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -33,16 +37,7 @@ object HistoryManager {
     /** Display name of the voice currently selected in the app settings. */
     fun currentVoiceLabel(context: Context): String {
         val prefs = context.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE)
-        fun label(file: String?): String {
-            val name = (file ?: "").substringAfterLast('/').removeSuffix(".json")
-            val res = when (name) {
-                "M1" -> R.string.voice_m1; "M2" -> R.string.voice_m2; "M3" -> R.string.voice_m3
-                "M4" -> R.string.voice_m4; "M5" -> R.string.voice_m5; "F1" -> R.string.voice_f1
-                "F2" -> R.string.voice_f2; "F3" -> R.string.voice_f3; "F4" -> R.string.voice_f4
-                "F5" -> R.string.voice_f5; else -> null
-            }
-            return res?.let { context.getString(it) } ?: name.ifEmpty { "Unknown" }
-        }
+        fun label(file: String?) = Voices.label(context, file.orEmpty().substringAfterLast('/')).ifEmpty { "Unknown" }
         val v1 = label(prefs.getString("selected_voice", MainViewModel.DEFAULT_VOICE))
         return if (prefs.getBoolean("is_mixing_enabled", false)) {
             "Mixed: $v1 + ${label(prefs.getString("selected_voice_2", MainViewModel.DEFAULT_VOICE_2))}"
@@ -70,13 +65,9 @@ object HistoryManager {
 
     @Synchronized
     fun loadHistory(context: Context): List<HistoryItem> {
-        val file = File(context.filesDir, FILE_NAME)
-        if (!file.exists()) return emptyList()
-
         val items = mutableListOf<HistoryItem>()
         try {
-            val jsonString = file.readText()
-            val jsonArray = JSONArray(jsonString)
+            val jsonArray = JSONArray(String(file(context).readFully()))
             
             for (i in 0 until jsonArray.length()) {
                 val obj = jsonArray.getJSONObject(i)
@@ -88,8 +79,10 @@ object HistoryManager {
                     source = obj.optString("source", "")
                 ))
             }
+        } catch (_: FileNotFoundException) {
+            // nothing read yet
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e(TAG, "Loading the history failed", e)
         }
         return items
     }
@@ -104,9 +97,11 @@ object HistoryManager {
 
     @Synchronized
     fun clearHistory(context: Context) {
-        val file = File(context.filesDir, FILE_NAME)
-        if (file.exists()) file.delete()
+        file(context).delete()
     }
+
+    /** Atomic: a process killed during a write keeps the old list instead of losing all of it. */
+    private fun file(context: Context) = AtomicFile(File(context.filesDir, FILE_NAME))
 
     private fun saveList(context: Context, list: List<HistoryItem>) {
         try {
@@ -120,11 +115,9 @@ object HistoryManager {
                 if (item.source.isNotEmpty()) obj.put("source", item.source)
                 jsonArray.put(obj)
             }
-            
-            val file = File(context.filesDir, FILE_NAME)
-            file.writeText(jsonArray.toString())
+            file(context).writeText(jsonArray.toString())
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e(TAG, "Saving the history failed", e)
         }
     }
 }

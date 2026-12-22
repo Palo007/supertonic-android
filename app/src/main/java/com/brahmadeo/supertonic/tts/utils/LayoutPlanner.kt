@@ -142,7 +142,4 @@ object LayoutPlanner {
         newlines == 2 -> PAUSE_PARAGRAPH
         else -> PAUSE_HEADING
     }
-
-    /** Convenience: blocks(annotate(text)). */
-    fun plan(text: String): List<Pair<String, Int>> = blocks(annotate(text))
 }
