@@ -6,18 +6,21 @@ import android.content.ServiceConnection
 import android.net.Uri
 import android.os.Bundle
 import android.os.IBinder
-import android.os.RemoteException
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
-import com.brahmadeo.supertonic.tts.service.IPlaybackService
+import androidx.lifecycle.lifecycleScope
 import com.brahmadeo.supertonic.tts.service.PlaybackService
 import com.brahmadeo.supertonic.tts.ui.LexiconEditDialog
 import com.brahmadeo.supertonic.tts.ui.LexiconScreen
@@ -25,27 +28,28 @@ import com.brahmadeo.supertonic.tts.ui.theme.SupertonicTheme
 import com.brahmadeo.supertonic.tts.utils.AssetManager
 import com.brahmadeo.supertonic.tts.utils.LexiconItem
 import com.brahmadeo.supertonic.tts.utils.LexiconManager
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.BufferedReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.InputStreamReader
 
 class LexiconActivity : ComponentActivity() {
 
-    private val rulesState = mutableStateOf<List<LexiconItem>>(emptyList())
-    private var playbackService: IPlaybackService? = null
+    private var rules by mutableStateOf<List<LexiconItem>>(emptyList())
+    private var importMessage by mutableStateOf<String?>(null)
+    private var playbackService: PlaybackService? = null
     private var isBound = false
+
+    /** One file at a time, so that quick changes are saved in their order. */
+    private val fileIo = Dispatchers.IO.limitedParallelism(1)
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
-            playbackService = IPlaybackService.Stub.asInterface(service)
-            isBound = true
+            playbackService = (service as PlaybackService.LocalBinder).service
         }
 
         override fun onServiceDisconnected(arg0: ComponentName) {
-            isBound = false
             playbackService = null
         }
     }
@@ -58,11 +62,8 @@ class LexiconActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        // Load initial rules
-        refreshRules()
-
-        val intent = Intent(this, PlaybackService::class.java)
-        bindService(intent, connection, BIND_AUTO_CREATE)
+        lifecycleScope.launch { rules = withContext(fileIo) { LexiconManager.load(this@LexiconActivity) } }
+        isBound = bindService(Intent(this, PlaybackService::class.java), connection, BIND_AUTO_CREATE)
 
         setContent {
             SupertonicTheme {
@@ -77,17 +78,24 @@ class LexiconActivity : ComponentActivity() {
                             saveRule(editingItem, term, replacement, ignoreCase, isRegex, lang)
                             showEditDialog = false
                         },
-                        onTest = { replacement ->
-                            testPronunciation(replacement)
-                        }
+                        onTest = ::testPronunciation
+                    )
+                }
+
+                importMessage?.let { message ->
+                    AlertDialog(
+                        onDismissRequest = { importMessage = null },
+                        title = { Text(stringResource(R.string.import_complete_title)) },
+                        text = { Text(message) },
+                        confirmButton = { TextButton(onClick = { importMessage = null }) { Text(stringResource(R.string.ok)) } }
                     )
                 }
 
                 LexiconScreen(
-                    rules = rulesState.value,
+                    rules = rules,
                     onBackClick = { finish() },
                     onImportClick = { importLauncher.launch("application/json") },
-                    onExportClick = { performExport() },
+                    onExportClick = ::performExport,
                     onAddClick = {
                         editingItem = null
                         showEditDialog = true
@@ -96,221 +104,126 @@ class LexiconActivity : ComponentActivity() {
                         editingItem = item
                         showEditDialog = true
                     },
-                    onDeleteClick = { item ->
-                        deleteRule(item)
-                    },
+                    onDeleteClick = { item -> persist(rules.filter { it.id != item.id }) },
                     onToggleEnabled = { item, enabled ->
-                        toggleEnabled(item, enabled)
+                        persist(rules.map { if (it.id == item.id) it.copy(enabled = enabled) else it })
                     }
                 )
             }
         }
     }
 
-    private fun refreshRules() {
-        rulesState.value = LexiconManager.load(this)
-    }
-
     private fun saveRule(existingItem: LexiconItem?, term: String, replacement: String, ignoreCase: Boolean, isRegex: Boolean, lang: String) {
-        val currentRules = rulesState.value.toMutableList()
-
-        if (existingItem != null) {
-            val index = currentRules.indexOfFirst { it.id == existingItem.id }
-            if (index != -1) {
-                currentRules[index] = existingItem.copy(
-                    term = term,
-                    replacement = replacement,
-                    ignoreCase = ignoreCase,
-                    isRegex = isRegex,
-                    lang = lang
-                )
+        persist(
+            if (existingItem == null) {
+                rules + LexiconItem(term = term, replacement = replacement, ignoreCase = ignoreCase, isRegex = isRegex, lang = lang)
+            } else rules.map {
+                if (it.id != existingItem.id) it
+                else it.copy(term = term, replacement = replacement, ignoreCase = ignoreCase, isRegex = isRegex, lang = lang)
             }
-        } else {
-            currentRules.add(LexiconItem(
-                term = term,
-                replacement = replacement,
-                ignoreCase = ignoreCase,
-                isRegex = isRegex,
-                lang = lang
-            ))
+        )
+    }
+
+    /** Shows [newRules] at once and saves them, also if the screen is closed right after. */
+    private fun persist(newRules: List<LexiconItem>) {
+        rules = newRules
+        lifecycleScope.launch {
+            val isSaved = withContext(NonCancellable + fileIo) { LexiconManager.save(this@LexiconActivity, newRules) }
+            if (!isSaved) {
+                toast(getString(R.string.lexicon_save_failed), Toast.LENGTH_LONG)
+                rules = withContext(fileIo) { LexiconManager.load(this@LexiconActivity) }
+            }
         }
-
-        persist(currentRules)
-    }
-
-    private fun toggleEnabled(item: LexiconItem, enabled: Boolean) {
-        val currentRules = rulesState.value.map { if (it.id == item.id) it.copy(enabled = enabled) else it }
-        persist(currentRules)
-    }
-
-    private fun persist(rules: List<LexiconItem>) {
-        if (!LexiconManager.save(this, rules)) {
-            Toast.makeText(this, getString(R.string.lexicon_save_failed), Toast.LENGTH_LONG).show()
-        }
-        LexiconManager.reload(this)
-        refreshRules()
-    }
-
-    private fun deleteRule(item: LexiconItem) {
-        val currentRules = rulesState.value.toMutableList()
-        currentRules.removeIf { it.id == item.id }
-        persist(currentRules)
     }
 
     private fun performExport() {
-        val rules = rulesState.value
-        if (rules.isEmpty()) {
-            Toast.makeText(this, getString(R.string.no_rules_export), Toast.LENGTH_SHORT).show()
+        val exported = rules
+        if (exported.isEmpty()) {
+            toast(getString(R.string.no_rules_export))
             return
         }
-
-        try {
-            val jsonArray = LexiconManager.toJsonArray(rules)
-
-            val fileName = "supertonic_lexicon.json"
-            val dir = File(cacheDir, "tts_output")
-            if (!dir.exists()) {
-                dir.mkdirs()
+        lifecycleScope.launch {
+            val result = withContext(fileIo) {
+                runCatching {
+                    val file = File(cacheDir, "tts_output/supertonic_lexicon.json")
+                    file.parentFile?.mkdirs()
+                    file.writeText(LexiconManager.toJsonArray(exported).toString(2))
+                    FileProvider.getUriForFile(this@LexiconActivity, "$packageName.fileprovider", file)
+                }
             }
-            val file = File(dir, fileName)
-            file.writeText(jsonArray.toString(2))
-
-            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/json"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val uri = result.getOrElse {
+                toast(getString(R.string.export_failed_fmt, it.message))
+                return@launch
             }
+            val intent = Intent(Intent.ACTION_SEND)
+                .setType("application/json")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(Intent.createChooser(intent, getString(R.string.export_chooser_title)))
-
-        } catch (e: Exception) {
-            e.printStackTrace()
-            Toast.makeText(this, getString(R.string.export_failed_fmt, e.message), Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun performImport(uri: Uri) {
-        try {
-            val inputStream = contentResolver.openInputStream(uri) ?: return
-            val reader = BufferedReader(InputStreamReader(inputStream))
-            val jsonString = reader.readText()
-            reader.close()
-            inputStream.close()
-
-            val importResult = LexiconManager.parseImportJson(jsonString)
-            val importedItems = importResult.items
-            val skippedCount = importResult.skippedCount
-
-            if (importedItems.isEmpty()) {
-                val msg = if (skippedCount > 0) {
-                    getString(R.string.import_all_skipped_fmt, skippedCount)
-                } else {
-                    getString(R.string.no_valid_rules)
-                }
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                return
-            }
-
-            var addedCount = 0
-            var updatedCount = 0
-            val currentRules = LexiconManager.load(this).toMutableList()
-
-            for (imported in importedItems) {
-                val existingIndex = currentRules.indexOfFirst { it.term == imported.term && it.lang == imported.lang }
-                if (existingIndex == -1) {
-                    currentRules.add(imported)
-                    addedCount++
-                } else {
-                    val existing = currentRules[existingIndex]
-                    if (existing.replacement != imported.replacement || existing.ignoreCase != imported.ignoreCase || existing.isRegex != imported.isRegex ||
-                        existing.lang != imported.lang || existing.enabled != imported.enabled) {
-                        // Replace the item with updated values
-                        currentRules[existingIndex] = existing.copy(
-                            replacement = imported.replacement,
-                            ignoreCase = imported.ignoreCase,
-                            isRegex = imported.isRegex,
-                            lang = imported.lang,
-                            enabled = imported.enabled
-                        )
-                        updatedCount++
-                    }
+        lifecycleScope.launch {
+            val result = withContext(fileIo) {
+                runCatching {
+                    contentResolver.openInputStream(uri)?.use { LexiconManager.parseImportJson(it.bufferedReader().readText()) }
                 }
             }
+            val import = result.getOrElse {
+                toast(getString(R.string.import_error), Toast.LENGTH_LONG)
+                return@launch
+            } ?: return@launch
+            val skipped = import.skippedCount
 
-            if (addedCount > 0 || updatedCount > 0) {
-                persist(currentRules)
-
-                val message = if (skippedCount > 0) {
-                    getString(R.string.import_stats_with_skipped_fmt, addedCount, updatedCount, skippedCount)
-                } else {
-                    getString(R.string.import_stats_fmt, addedCount, updatedCount)
-                }
-
-                MaterialAlertDialogBuilder(this)
-                    .setTitle(getString(R.string.import_complete_title))
-                    .setMessage(message)
-                    .setPositiveButton(getString(R.string.ok), null)
-                    .show()
-            } else {
-                val message = if (skippedCount > 0) {
-                    getString(R.string.import_no_changes_with_skipped_fmt, skippedCount)
-                } else {
-                    getString(R.string.import_no_changes)
-                }
-                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            if (import.items.isEmpty()) {
+                val message = if (skipped > 0) getString(R.string.import_all_skipped_fmt, skipped) else getString(R.string.no_valid_rules)
+                toast(message, Toast.LENGTH_LONG)
+                return@launch
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            Toast.makeText(this, getString(R.string.import_error), Toast.LENGTH_LONG).show()
+
+            val (merged, counts) = LexiconManager.mergeImport(rules, import.items)
+            val (added, updated) = counts
+            if (added == 0 && updated == 0) {
+                toast(if (skipped > 0) getString(R.string.import_no_changes_with_skipped_fmt, skipped) else getString(R.string.import_no_changes))
+                return@launch
+            }
+            persist(merged)
+            importMessage = if (skipped > 0) getString(R.string.import_stats_with_skipped_fmt, added, updated, skipped)
+            else getString(R.string.import_stats_fmt, added, updated)
         }
     }
 
     private fun testPronunciation(text: String) {
-        if (!isBound || playbackService == null) {
-            Toast.makeText(this, getString(R.string.engine_error), Toast.LENGTH_SHORT).show()
+        val service = playbackService
+        if (service == null) {
+            toast(getString(R.string.engine_error))
             return
         }
-
-        val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-        val selectedLang = prefs.getString("selected_lang", "en") ?: "en"
-        val version = if (selectedLang == "en") "v1" else "v2"
-
-        // Check if assets are ready
-        val isReady = if (version == "v1") AssetManager.isV1Ready(this) else AssetManager.isV2Ready(this)
-        if (!isReady) {
-            Toast.makeText(this, "Assets not ready. Please download them on the main screen.", Toast.LENGTH_LONG).show()
-            return
-        }
-
-        val voiceFile = prefs.getString("selected_voice", "F3.json") ?: "F3.json"
-        
-        // Ensure we point to the correct versioned directory
-        val stylePath = File(filesDir, "$version/voice_styles/$voiceFile").absolutePath
-
-        // Use higher steps (10) for test to ensure short words are audible and clear
-        val testSteps = 10
-
-        val cleanText = text.trim()
-        if (cleanText.isEmpty()) return
-        
-        // Pad the word to increase reliability for the model
-        val testMsg = getString(R.string.testing_pronunciation_fmt, cleanText)
-        val finalText = "$testMsg."
-
-        Toast.makeText(this, testMsg, Toast.LENGTH_SHORT).show()
-
-        try {
-            playbackService?.synthesizeAndPlay(finalText, selectedLang, stylePath, 1.0f, testSteps, 0)
-        } catch (e: RemoteException) {
-            e.printStackTrace()
+        lifecycleScope.launch {
+            val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
+            val lang = prefs.getString("selected_lang", "en") ?: "en"
+            val stylePath = withContext(Dispatchers.IO) {
+                val context = this@LexiconActivity
+                val version = AssetManager.resolveModelVersion(prefs.getString("preferred_model_engine", "default") ?: "default", lang)
+                if (!AssetManager.isVersionReady(context, version)) return@withContext null
+                AssetManager.stylePath(context, version, prefs.getString("selected_voice", "F3.json") ?: "F3.json")
+            }
+            if (stylePath == null) {
+                toast("Assets not ready. Please download them on the main screen.", Toast.LENGTH_LONG)
+                return@launch
+            }
+            // The carrier sentence and 10 steps make a short word audible and clear.
+            val message = getString(R.string.testing_pronunciation_fmt, text.trim())
+            toast(message)
+            service.speakOnce("$message.", lang, stylePath, service.getSpeed(), 10)
         }
     }
 
+    private fun toast(text: String, length: Int = Toast.LENGTH_SHORT) = Toast.makeText(this, text, length).show()
+
     override fun onDestroy() {
         super.onDestroy()
-        if (isBound) {
-            unbindService(connection)
-            isBound = false
-        }
+        if (isBound) unbindService(connection)
     }
 }

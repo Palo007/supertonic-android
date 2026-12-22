@@ -1,5 +1,6 @@
 package com.brahmadeo.supertonic.tts
 
+import android.content.ClipData
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -44,33 +45,18 @@ class SavedAudioActivity : ComponentActivity() {
         try {
             if (files.isEmpty()) return
 
-            val intent = if (files.size == 1) {
-                Intent(Intent.ACTION_SEND).apply {
-                    type = "audio/*"
-                    val uri = FileProvider.getUriForFile(this@SavedAudioActivity, "${packageName}.fileprovider", files[0])
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    clipData = android.content.ClipData.newRawUri("", uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            } else {
-                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                    type = "audio/*"
-                    val uris = ArrayList(files.map {
-                        FileProvider.getUriForFile(this@SavedAudioActivity, "${packageName}.fileprovider", it)
-                    })
-                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                    if (uris.isNotEmpty()) {
-                        val clip = android.content.ClipData.newRawUri("", uris[0])
-                        for (i in 1 until uris.size) {
-                            clip.addItem(android.content.ClipData.Item(uris[i]))
-                        }
-                        clipData = clip
-                    }
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
+            val uris = files.map { FileProvider.getUriForFile(this, "$packageName.fileprovider", it) }
+            val single = uris.size == 1
+            val intent = Intent(if (single) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "audio/*"
+                if (single) putExtra(Intent.EXTRA_STREAM, uris[0])
+                else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                // The read permission only covers URIs in the clip data
+                clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
 
-            val chooser = Intent.createChooser(intent, if (files.size == 1) getString(R.string.share_audio_file) else getString(R.string.share_audio_files))
+            val chooser = Intent.createChooser(intent, getString(if (single) R.string.share_audio_file else R.string.share_audio_files))
             startActivity(chooser)
         } catch (e: Exception) {
             e.printStackTrace()

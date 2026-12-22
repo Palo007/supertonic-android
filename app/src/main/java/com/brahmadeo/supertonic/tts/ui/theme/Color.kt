@@ -2,11 +2,6 @@ package com.brahmadeo.supertonic.tts.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Supertonic Brand Palette - Indigo & Teal
-val IndigoPrimary = Color(0xFF3F51B5)
-val IndigoSecondary = Color(0xFF5C6BC0)
-val TealTertiary = Color(0xFF009688)
-
 // Dark Theme
 val Indigo80 = Color(0xFFB1BCFF)
 val IndigoGrey80 = Color(0xFFC5CAE9)
@@ -21,7 +16,6 @@ val Teal40 = Color(0xFF00796B)
 val Pink80 = Color(0xFFEFB8C8)
 val Pink40 = Color(0xFF7D5260)
 val PinkGrey80 = Color(0xFFE7C0CB)
-val PinkGrey40 = Color(0xFF7D5260)
 
 // Male Palette - Blue
 val Blue80 = Color(0xFFA8C7FF)

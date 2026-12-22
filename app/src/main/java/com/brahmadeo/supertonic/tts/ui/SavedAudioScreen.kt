@@ -2,7 +2,6 @@ package com.brahmadeo.supertonic.tts.ui
 
 import android.os.Environment
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,21 +18,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
 import androidx.compose.ui.res.stringResource
 import com.brahmadeo.supertonic.tts.R
+import com.brahmadeo.supertonic.tts.ui.components.EmptyState
+import com.brahmadeo.supertonic.tts.ui.components.SwipeToDeleteContainer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** The time is read once: asking the file system on every recomposition is slow. */
+data class SavedAudio(val file: File, val modified: Long)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,7 +44,7 @@ fun SavedAudioScreen(
     onPlayAudio: (File) -> Unit,
     onShareAudio: (List<File>) -> Unit
 ) {
-    var files by remember { mutableStateOf(emptyList<File>()) }
+    var files by remember { mutableStateOf(emptyList<SavedAudio>()) }
     var filesToDelete by remember { mutableStateOf<List<File>>(emptyList()) }
 
     val context = LocalContext.current
@@ -53,21 +55,15 @@ fun SavedAudioScreen(
     val coroutineScope = rememberCoroutineScope()
 
     suspend fun loadFiles() {
-        withContext(Dispatchers.IO) {
-            val appDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: File(context.filesDir, "Music")
-            val loadedFiles = if (appDir.exists()) {
-                appDir.listFiles { _, name -> name.endsWith(".wav") }
-                    ?.sortedByDescending { it.lastModified() }
-                    ?.toList() ?: emptyList()
-            } else {
-                emptyList()
-            }
-            withContext(Dispatchers.Main) {
-                selectedFiles.clear()
-                isSelectionMode = false
-                files = loadedFiles
-            }
+        val loaded = withContext(Dispatchers.IO) {
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: File(context.filesDir, "Music")
+            dir.listFiles { _, name -> name.endsWith(".wav") }.orEmpty()
+                .map { SavedAudio(it, it.lastModified()) }
+                .sortedByDescending { it.modified }
         }
+        selectedFiles.clear()
+        isSelectionMode = false
+        files = loaded
     }
 
     LaunchedEffect(Unit) {
@@ -91,12 +87,10 @@ fun SavedAudioScreen(
                 TextButton(
                     onClick = {
                         val targets = filesToDelete
-                        coroutineScope.launch(Dispatchers.IO) {
-                            targets.forEach { it.delete() }
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { targets.forEach { it.delete() } }
                             loadFiles()
-                            withContext(Dispatchers.Main) {
-                                filesToDelete = emptyList()
-                            }
+                            filesToDelete = emptyList()
                         }
                     }
                 ) {
@@ -129,12 +123,9 @@ fun SavedAudioScreen(
                     actions = {
                         IconButton(
                             onClick = {
-                                if (selectedFiles.size == files.size) {
-                                    selectedFiles.clear()
-                                } else {
-                                    selectedFiles.clear()
-                                    selectedFiles.addAll(files)
-                                }
+                                val selectAll = selectedFiles.size < files.size
+                                selectedFiles.clear()
+                                if (selectAll) selectedFiles.addAll(files.map { it.file })
                             }
                         ) {
                             Icon(Icons.Default.SelectAll, contentDescription = "Select all")
@@ -181,24 +172,28 @@ fun SavedAudioScreen(
     ) { paddingValues ->
         Box(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
             if (files.isEmpty()) {
-                EmptySavedAudioState()
+                EmptyState(
+                    Icons.Default.AudioFile,
+                    "No saved audio",
+                    "Synthesized audio files you save will appear here"
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(files, key = { it.absolutePath }) { file ->
+                    items(files, key = { it.file.path }) { audio ->
+                        val file = audio.file
                         val isSelected = selectedFiles.contains(file)
-                        SwipeToDeleteAudioContainer(
+                        SwipeToDeleteContainer(
                             enabled = !isSelectionMode,
                             onDelete = { filesToDelete = listOf(file) }
                         ) {
                             SavedAudioItem(
-                                file = file,
+                                audio = audio,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = isSelected,
-                                onPlay = { onPlayAudio(file) },
                                 onShare = { onShareAudio(listOf(file)) },
                                 onItemClick = {
                                     if (isSelectionMode) {
@@ -229,66 +224,18 @@ fun SavedAudioScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SwipeToDeleteAudioContainer(
-    enabled: Boolean,
-    onDelete: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    if (!enabled) {
-        content()
-        return
-    }
-
-    val dismissState = rememberSwipeToDismissBoxState()
-
-    LaunchedEffect(dismissState.targetValue) {
-        if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
-            onDelete()
-            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
-        }
-    }
-
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            val color = when (dismissState.dismissDirection) {
-                SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
-                else -> Color.Transparent
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(color, MaterialTheme.shapes.medium)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Icon(
-                    Icons.Default.Delete,
-                    contentDescription = "Delete",
-                    tint = MaterialTheme.colorScheme.onErrorContainer
-                )
-            }
-        },
-        content = { content() }
-    )
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SavedAudioItem(
-    file: File,
+    audio: SavedAudio,
     isSelectionMode: Boolean,
     isSelected: Boolean,
-    onPlay: () -> Unit,
     onShare: () -> Unit,
     onItemClick: () -> Unit,
     onItemLongClick: () -> Unit
 ) {
-    val dateString = remember(file.lastModified()) {
-        SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(file.lastModified()))
+    val dateString = remember(audio.modified) {
+        SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(audio.modified))
     }
 
     Card(
@@ -332,7 +279,7 @@ fun SavedAudioItem(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = file.name,
+                    text = audio.file.name,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -353,45 +300,12 @@ fun SavedAudioItem(
                         tint = MaterialTheme.colorScheme.outline
                     )
                 }
-                IconButton(onClick = onPlay) {
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = "Play",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = null, // tapping the row plays
+                    tint = MaterialTheme.colorScheme.primary
+                )
             }
         }
-    }
-}
-
-@Composable
-fun EmptySavedAudioState() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            Icons.Default.AudioFile,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.outlineVariant
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "No saved audio",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Synthesized audio files you save will appear here",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
     }
 }

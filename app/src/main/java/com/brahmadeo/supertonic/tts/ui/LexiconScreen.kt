@@ -17,43 +17,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.brahmadeo.supertonic.tts.R
+import com.brahmadeo.supertonic.tts.utils.LANGUAGES
 import com.brahmadeo.supertonic.tts.utils.LexiconItem
 
-/** Language codes offered for a rule; "" means all languages. Codes mirror MainActivity's list. */
-private val lexiconLanguages: List<Pair<String, Int>> = listOf(
-    "" to R.string.lexicon_lang_all,
-    "sk" to R.string.lang_slovak,
-    "en" to R.string.lang_english,
-    "cs" to R.string.lang_czech,
-    "de" to R.string.lang_german,
-    "fr" to R.string.lang_french,
-    "pt" to R.string.lang_portuguese,
-    "es" to R.string.lang_spanish,
-    "ko" to R.string.lang_korean,
-    "ja" to R.string.lang_japanese,
-    "ar" to R.string.lang_arabic,
-    "bg" to R.string.lang_bulgarian,
-    "da" to R.string.lang_danish,
-    "el" to R.string.lang_greek,
-    "et" to R.string.lang_estonian,
-    "fi" to R.string.lang_finnish,
-    "hi" to R.string.lang_hindi,
-    "hr" to R.string.lang_croatian,
-    "hu" to R.string.lang_hungarian,
-    "id" to R.string.lang_indonesian,
-    "it" to R.string.lang_italian,
-    "lt" to R.string.lang_lithuanian,
-    "lv" to R.string.lang_latvian,
-    "nl" to R.string.lang_dutch,
-    "pl" to R.string.lang_polish,
-    "ro" to R.string.lang_romanian,
-    "ru" to R.string.lang_russian,
-    "sl" to R.string.lang_slovenian,
-    "sv" to R.string.lang_swedish,
-    "tr" to R.string.lang_turkish,
-    "uk" to R.string.lang_ukrainian,
-    "vi" to R.string.lang_vietnamese
-)
+/** Languages offered for a rule: "" for all, then the most used ones first. */
+private val lexiconLanguages: List<Pair<String, Int>> =
+    listOf("" to R.string.lexicon_lang_all) +
+        LANGUAGES.sortedBy { language -> listOf("sk", "en", "cs", "de").indexOf(language.code).let { if (it < 0) 4 else it } }
+            .map { it.code to it.nameRes }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,7 +36,7 @@ fun LexiconScreen(
     onAddClick: () -> Unit,
     onEditClick: (LexiconItem) -> Unit,
     onDeleteClick: (LexiconItem) -> Unit,
-    onToggleEnabled: (LexiconItem, Boolean) -> Unit = { _, _ -> }
+    onToggleEnabled: (LexiconItem, Boolean) -> Unit
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
@@ -73,7 +44,7 @@ fun LexiconScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Pronunciation Dictionary") },
+                title = { Text(stringResource(R.string.lexicon_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -217,11 +188,11 @@ fun LexiconScreen(
 }
 
 @Composable
-fun LexiconItemRow(
+private fun LexiconItemRow(
     item: LexiconItem,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onToggleEnabled: (Boolean) -> Unit = {}
+    onToggleEnabled: (Boolean) -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(
@@ -322,34 +293,8 @@ fun LexiconEditDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Ignore Case",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Switch(
-                        checked = ignoreCase,
-                        onCheckedChange = { ignoreCase = it }
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Regex Mode",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Switch(
-                        checked = isRegex,
-                        onCheckedChange = { isRegex = it }
-                    )
-                }
+                SettingSwitchRow("Ignore Case", ignoreCase, { ignoreCase = it })
+                SettingSwitchRow("Regex Mode", isRegex, { isRegex = it })
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -380,12 +325,8 @@ fun LexiconEditDialog(
                         }
                     }
                 }
-                if (error != null) {
-                    Text(
-                        text = error!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             }
         },

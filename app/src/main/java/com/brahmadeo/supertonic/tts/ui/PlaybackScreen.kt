@@ -6,7 +6,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -27,13 +26,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.brahmadeo.supertonic.tts.R
+import com.brahmadeo.supertonic.tts.ui.components.SpeedSlider
+import com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils
 import java.util.Locale
-import com.brahmadeo.supertonic.tts.ui.components.IndeterminateWavyProgressIndicator
-import com.brahmadeo.supertonic.tts.ui.components.WavyCircularProgressIndicator
-import com.brahmadeo.supertonic.tts.ui.components.WavyLinearProgressIndicator
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,8 +50,8 @@ fun PlaybackScreen(
     exportCurrent: Int,
     exportTotal: Int,
     sleepTimerSecondsRemaining: Int,
-    currentSpeed: Float = 1.0f,
-    onSpeedChange: (Float) -> Unit = {},
+    currentSpeed: Float,
+    onSpeedChange: (Float) -> Unit,
     onBackClick: () -> Unit,
     onHomeClick: () -> Unit,
     onItemClick: (Int) -> Unit,
@@ -58,22 +62,21 @@ fun PlaybackScreen(
     onSleepTimerClick: () -> Unit
 ) {
     val listState = rememberLazyListState()
-    val density = androidx.compose.ui.platform.LocalDensity.current
+    val density = LocalDensity.current
     var showSpeedSheet by remember { mutableStateOf(false) }
 
-    val bottomPadding by animateDpAsState(
-        targetValue = if (isServiceActive || isPlaying) 210.dp else 140.dp,
-        label = "playback_bottom_padding"
-    )
+    val isActive = isServiceActive || isPlaying
+    val targetBottomPadding = if (isActive) 210.dp else 140.dp
+    val bottomPadding by animateDpAsState(targetValue = targetBottomPadding, label = "playback_bottom_padding")
 
     // Auto-scroll to active sentence
-    LaunchedEffect(currentIndex, isServiceActive, isPlaying, bottomPadding) {
+    LaunchedEffect(currentIndex, isActive, sentences) {
         if (currentIndex in sentences.indices) {
             val layoutInfo = listState.layoutInfo
-            val visibleInfo = layoutInfo.visibleItemsInfo
-            val activeItem = visibleInfo.find { it.index == currentIndex }
+            val activeItem = layoutInfo.visibleItemsInfo.find { it.index == currentIndex }
 
-            val bottomPaddingPx = with(density) { bottomPadding.toPx() }
+            // The target, not the animated value: the card is obscuring this much once it has grown.
+            val bottomPaddingPx = with(density) { targetBottomPadding.toPx() }
             val unobscuredEnd = layoutInfo.viewportEndOffset - bottomPaddingPx
 
             val isObscured = activeItem == null ||
@@ -99,37 +102,7 @@ fun PlaybackScreen(
                     }
                 },
                 actions = {
-                    val isSpeedHigh = currentSpeed > 1.5f
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (isSpeedHigh) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isSpeedHigh) MaterialTheme.colorScheme.error.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                        ),
-                        modifier = Modifier
-                            .clickable { showSpeedSheet = true }
-                            .padding(end = 4.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Speed,
-                                contentDescription = "Playback Speed",
-                                modifier = Modifier.size(16.dp),
-                                tint = if (isSpeedHigh) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = String.format(Locale.US, "%.2fx", currentSpeed),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSpeedHigh) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
+                    SpeedPill(speed = currentSpeed, compact = false, onClick = { showSpeedSheet = true })
 
                     IconButton(onClick = onHomeClick) {
                         Icon(imageVector = Icons.Default.Home, contentDescription = "Home")
@@ -182,417 +155,276 @@ fun PlaybackScreen(
                 Column(
                     modifier = Modifier.padding(20.dp)
                 ) {
-                    if (isServiceActive || isPlaying) {
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Progress",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                val isSpeedHigh = currentSpeed > 1.5f
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSpeedHigh) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                                    modifier = Modifier.clickable { showSpeedSheet = true }
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Speed,
-                                            contentDescription = "Playback Speed",
-                                            modifier = Modifier.size(13.dp),
-                                            tint = if (isSpeedHigh) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text(
-                                            text = String.format(Locale.US, "%.2fx", currentSpeed),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSpeedHigh) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "${currentIndex + 1} / ${sentences.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            WavyLinearProgressIndicator(
-                                progress = {
-                                    if (sentences.isNotEmpty()) (currentIndex + 1).toFloat() / sentences.size else 0f
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                    if (isActive) {
+                        ReadingProgress(
+                            currentIndex = currentIndex,
+                            total = sentences.size,
+                            speed = currentSpeed,
+                            onSpeedClick = { showSpeedSheet = true }
+                        )
                         Spacer(modifier = Modifier.height(24.dp))
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // 1. Close / Stop Button
-                        val isStopEnabled = isServiceActive || isPlaying
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .height(56.dp)
-                                .clickable(enabled = isStopEnabled, onClick = onStopClick)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = androidx.compose.ui.res.stringResource(id = com.brahmadeo.supertonic.tts.R.string.stop_label),
-                                modifier = Modifier.size(24.dp),
-                                tint = if (isStopEnabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = androidx.compose.ui.res.stringResource(id = com.brahmadeo.supertonic.tts.R.string.stop_label),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                color = if (isStopEnabled) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                            )
-                        }
-
-                        // 2. Sleep Timer Button
-                        val isTimerEnabled = isServiceActive || isPlaying
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .height(56.dp)
-                                .clickable(enabled = isTimerEnabled, onClick = onSleepTimerClick)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Snooze,
-                                contentDescription = androidx.compose.ui.res.stringResource(id = com.brahmadeo.supertonic.tts.R.string.timer_label),
-                                modifier = Modifier.size(24.dp),
-                                tint = if (isTimerEnabled) {
-                                    if (sleepTimerSecondsRemaining > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                }
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            val timerText = if (sleepTimerSecondsRemaining > 0 && isTimerEnabled) {
-                                val mins = sleepTimerSecondsRemaining / 60
-                                val secs = sleepTimerSecondsRemaining % 60
-                                String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
-                            } else {
-                                androidx.compose.ui.res.stringResource(id = com.brahmadeo.supertonic.tts.R.string.timer_label)
-                            }
-                            Text(
-                                text = timerText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                fontWeight = if (sleepTimerSecondsRemaining > 0 && isTimerEnabled) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isTimerEnabled) {
-                                    if (sleepTimerSecondsRemaining > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                }
-                            )
-                        }
-
-                        // 3. Play / Pause Button (FAB)
-                        FloatingActionButton(
-                            onClick = onPlayPauseClick,
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            shape = MaterialTheme.shapes.large,
-                            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp),
-                            modifier = Modifier.size(56.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-
-                        // 4. Chapters / Library Button
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .height(56.dp)
-                                .clickable(onClick = onBackClick)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                contentDescription = androidx.compose.ui.res.stringResource(id = com.brahmadeo.supertonic.tts.R.string.chapters_label),
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = androidx.compose.ui.res.stringResource(id = com.brahmadeo.supertonic.tts.R.string.chapters_label),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
-                            )
-                        }
-
-                        // 5. Save / Export Button
-                        val isSaveEnabled = !isExporting && (isServiceActive || !isPlaying)
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .height(56.dp)
-                                .clickable(enabled = isSaveEnabled, onClick = onExportClick)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Save,
-                                contentDescription = androidx.compose.ui.res.stringResource(id = com.brahmadeo.supertonic.tts.R.string.save_label),
-                                modifier = Modifier.size(24.dp),
-                                tint = if (isSaveEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = androidx.compose.ui.res.stringResource(id = com.brahmadeo.supertonic.tts.R.string.save_label),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                color = if (isSaveEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                            )
-                        }
-                    }
+                    PlayerControls(
+                        isPlaying = isPlaying,
+                        isServiceActive = isServiceActive,
+                        isExporting = isExporting,
+                        sleepTimerSecondsRemaining = sleepTimerSecondsRemaining,
+                        onStopClick = onStopClick,
+                        onSleepTimerClick = onSleepTimerClick,
+                        onPlayPauseClick = onPlayPauseClick,
+                        onChaptersClick = onBackClick,
+                        onExportClick = onExportClick
+                    )
                 }
             }
 
-            // Export Overlay
             if (isExporting) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Card(
-                            modifier = Modifier
-                                .width(300.dp)
-                                .padding(16.dp),
-                            shape = MaterialTheme.shapes.extraLarge
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "Saving Audio...",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Spacer(modifier = Modifier.height(24.dp))
-                                if (exportTotal > 0) {
-                                    val progress = exportCurrent.toFloat() / exportTotal
-                                    Box(contentAlignment = Alignment.Center) {
-                                        WavyCircularProgressIndicator(
-                                            progress = { progress },
-                                            modifier = Modifier.size(80.dp),
-                                            strokeWidth = 6.dp,
-                                            waveAmplitude = 3.dp
-                                        )
-                                        Text(
-                                            text = "${(progress * 100).toInt()}%",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Text(
-                                        text = "$exportCurrent / $exportTotal chunks",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else {
-                                    IndeterminateWavyProgressIndicator(
-                                        modifier = Modifier.size(80.dp),
-                                        strokeWidth = 6.dp
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(24.dp))
-                                TextButton(
-                                    onClick = onCancelExportClick,
-                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                                ) {
-                                    Text("Cancel")
-                                }
-                            }
-                        }
-                    }
-                }
+                ExportOverlay(current = exportCurrent, total = exportTotal, onCancel = onCancelExportClick)
             }
 
-            // Speed Adjustment Bottom Sheet
             if (showSpeedSheet) {
-                ModalBottomSheet(
-                    onDismissRequest = { showSpeedSheet = false },
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                SpeedSheet(speed = currentSpeed, onSpeedChange = onSpeedChange, onDismiss = { showSpeedSheet = false })
+            }
+        }
+    }
+}
+
+/** Current speed, opens the speed sheet. [compact] is the smaller one in the player card. */
+@Composable
+private fun SpeedPill(speed: Float, compact: Boolean, onClick: () -> Unit) {
+    val isHigh = PlaybackSpeedUtils.isHighSpeed(speed)
+    val accent = if (isHigh) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(if (compact) 12.dp else 20.dp),
+        color = if (isHigh) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+        border = if (compact) null else BorderStroke(1.dp, accent.copy(alpha = if (isHigh) 0.5f else 0.4f)),
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(end = if (compact) 0.dp else 4.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 2.dp else 6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Speed,
+                contentDescription = "Playback Speed",
+                modifier = Modifier.size(if (compact) 13.dp else 16.dp),
+                tint = accent
+            )
+            Spacer(modifier = Modifier.width(if (compact) 3.dp else 4.dp))
+            Text(
+                text = String.format(Locale.US, "%.2fx", speed),
+                style = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp) else MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = accent
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReadingProgress(currentIndex: Int, total: Int, speed: Float, onSpeedClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Progress",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        SpeedPill(speed = speed, compact = true, onClick = onSpeedClick)
+        Text(
+            text = "${currentIndex + 1} / $total",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    LinearProgressIndicator(
+        progress = { if (total > 0) (currentIndex + 1).toFloat() / total else 0f },
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun PlayerControls(
+    isPlaying: Boolean,
+    isServiceActive: Boolean,
+    isExporting: Boolean,
+    sleepTimerSecondsRemaining: Int,
+    onStopClick: () -> Unit,
+    onSleepTimerClick: () -> Unit,
+    onPlayPauseClick: () -> Unit,
+    onChaptersClick: () -> Unit,
+    onExportClick: () -> Unit
+) {
+    val isActive = isServiceActive || isPlaying
+    val primary = MaterialTheme.colorScheme.primary
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        PlayerAction(
+            icon = Icons.Default.Close,
+            label = stringResource(R.string.stop_label),
+            tint = neutral,
+            labelColor = neutral.copy(alpha = 0.6f),
+            enabled = isActive,
+            onClick = onStopClick
+        )
+
+        val isTimerRunning = sleepTimerSecondsRemaining > 0 && isActive
+        val timerLabel = stringResource(R.string.timer_label)
+        PlayerAction(
+            icon = Icons.Default.Snooze,
+            label = if (isTimerRunning) {
+                String.format(Locale.US, "%02d:%02d", sleepTimerSecondsRemaining / 60, sleepTimerSecondsRemaining % 60)
+            } else {
+                timerLabel
+            },
+            tint = if (isTimerRunning) primary else neutral,
+            labelColor = if (isTimerRunning) primary else neutral.copy(alpha = 0.6f),
+            enabled = isActive,
+            onClick = onSleepTimerClick,
+            bold = isTimerRunning,
+            // While the timer runs the visible label is only the time left.
+            iconDescription = timerLabel
+        )
+
+        FloatingActionButton(
+            onClick = onPlayPauseClick,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shape = MaterialTheme.shapes.large,
+            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp),
+            modifier = Modifier.size(56.dp)
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                modifier = Modifier.size(32.dp)
+            )
+        }
+
+        PlayerAction(
+            icon = Icons.AutoMirrored.Filled.MenuBook,
+            label = stringResource(R.string.chapters_label),
+            tint = primary,
+            labelColor = primary.copy(alpha = 0.8f),
+            enabled = true,
+            onClick = onChaptersClick
+        )
+
+        PlayerAction(
+            icon = Icons.Default.Save,
+            label = stringResource(R.string.save_label),
+            tint = primary,
+            labelColor = primary.copy(alpha = 0.8f),
+            enabled = !isExporting && (isServiceActive || !isPlaying),
+            onClick = onExportClick
+        )
+    }
+}
+
+@Composable
+private fun PlayerAction(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    labelColor: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    bold: Boolean = false,
+    iconDescription: String? = null
+) {
+    val disabled = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .height(56.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = iconDescription,
+            modifier = Modifier.size(24.dp),
+            tint = if (enabled) tint else disabled
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+            color = if (enabled) labelColor else disabled
+        )
+    }
+}
+
+@Composable
+private fun ExportOverlay(current: Int, total: Int, onCancel: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Card(
+                modifier = Modifier
+                    .width(300.dp)
+                    .padding(16.dp),
+                shape = MaterialTheme.shapes.extraLarge
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = 32.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    Text(
+                        text = "Saving Audio...",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+                    if (total > 0) {
+                        val progress = current.toFloat() / total
+                        Box(contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.size(80.dp),
+                                strokeWidth = 6.dp
+                            )
                             Text(
-                                text = "Playback Speed",
-                                style = MaterialTheme.typography.titleLarge,
+                                text = "${(progress * 100).toInt()}%",
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
-                            TextButton(onClick = { onSpeedChange(1.10f) }) {
-                                Text("Reset (1.10x)")
-                            }
                         }
-
                         Spacer(modifier = Modifier.height(16.dp))
-
-                        // Preset Chips
-                        val presets = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.SPEED_PRESETS
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            presets.forEach { preset ->
-                                val isSelected = Math.abs(currentSpeed - preset) < 0.02f
-                                val isPresetHigh = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.isHighSpeed(preset)
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { onSpeedChange(preset) },
-                                    label = {
-                                        Text(
-                                            text = String.format(Locale.US, "%.2fx", preset),
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = if (isPresetHigh) MaterialTheme.colorScheme.errorContainer else Color(0xFFE8F5E9),
-                                        selectedLabelColor = if (isPresetHigh) MaterialTheme.colorScheme.error else Color(0xFF2E7D32)
-                                    )
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(20.dp))
-
-                        val isHighSpeed = currentSpeed > 1.5f
-                        val isDark = isSystemInDarkTheme()
-
-                        val targetContainerBg = if (isHighSpeed) {
-                            if (isDark) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-                            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-                        } else {
-                            if (isDark) Color(0xFF1B3B22).copy(alpha = 0.45f)
-                            else Color(0xFFE8F5E9).copy(alpha = 0.85f)
-                        }
-
-                        val targetBorderColor = if (isHighSpeed) {
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
-                        } else {
-                            if (isDark) Color(0xFF81C784).copy(alpha = 0.4f)
-                            else Color(0xFF4CAF50).copy(alpha = 0.5f)
-                        }
-
-                        val targetAccentColor = if (isHighSpeed) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            if (isDark) Color(0xFF81C784)
-                            else Color(0xFF2E7D32)
-                        }
-
-                        val targetInactiveTrack = if (isHighSpeed) {
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.24f)
-                        } else {
-                            if (isDark) Color(0xFF2E7D32).copy(alpha = 0.3f)
-                            else Color(0xFFA5D6A7).copy(alpha = 0.6f)
-                        }
-
-                        val containerBg by animateColorAsState(targetValue = targetContainerBg, label = "sheet_speed_bg")
-                        val borderColor by animateColorAsState(targetValue = targetBorderColor, label = "sheet_speed_border")
-                        val accentColor by animateColorAsState(targetValue = targetAccentColor, label = "sheet_speed_accent")
-                        val inactiveTrackColor by animateColorAsState(targetValue = targetInactiveTrack, label = "sheet_speed_inactive_track")
-
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = containerBg,
-                            border = BorderStroke(1.dp, borderColor),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(18.dp), tint = accentColor)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Speed", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = accentColor.copy(alpha = 0.15f),
-                                            modifier = Modifier.padding(end = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = if (isHighSpeed) "Fast (DSP)" else "Natural",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = accentColor,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = String.format(Locale.US, "%.2fx", currentSpeed),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = accentColor
-                                        )
-                                    }
-                                }
-                                Slider(
-                                    value = currentSpeed,
-                                    onValueChange = onSpeedChange,
-                                    valueRange = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.SLIDER_MIN_SPEED..com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.SLIDER_MAX_SPEED,
-                                    steps = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.SLIDER_STEPS,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = accentColor,
-                                        activeTrackColor = accentColor,
-                                        inactiveTrackColor = inactiveTrackColor,
-                                        activeTickColor = Color.Transparent,
-                                        inactiveTickColor = Color.Transparent
-                                    )
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        Button(
-                            onClick = { showSpeedSheet = false },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("Done")
-                        }
+                        Text(
+                            text = "$current / $total chunks",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(80.dp),
+                            strokeWidth = 6.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                    TextButton(
+                        onClick = onCancel,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text("Cancel")
                     }
                 }
             }
@@ -600,12 +432,88 @@ fun PlaybackScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SentenceItem(
+private fun SpeedSheet(speed: Float, onSpeedChange: (Float) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Playback Speed",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(onClick = { onSpeedChange(PlaybackSpeedUtils.DEFAULT_PLAYBACK_SPEED) }) {
+                    Text("Reset (1.10x)")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Preset Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PlaybackSpeedUtils.SPEED_PRESETS.forEach { preset ->
+                    val isSelected = abs(speed - preset) < 0.02f
+                    val isPresetHigh = PlaybackSpeedUtils.isHighSpeed(preset)
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSpeedChange(preset) },
+                        label = {
+                            Text(
+                                text = String.format(Locale.US, "%.2fx", preset),
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = if (isPresetHigh) MaterialTheme.colorScheme.errorContainer else Color(0xFFE8F5E9),
+                            selectedLabelColor = if (isPresetHigh) MaterialTheme.colorScheme.error else Color(0xFF2E7D32)
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            SpeedSlider(speed = speed, onSpeedChange = onSpeedChange)
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Done")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SentenceItem(
     text: String,
     isActive: Boolean,
     onClick: () -> Unit
 ) {
+    // The parser writes the "Footnote:" prefix into the sentence itself.
     val isFootnote = text.startsWith("Footnote:", ignoreCase = true)
     val containerColor by animateColorAsState(
         when {
@@ -637,45 +545,28 @@ fun SentenceItem(
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isFootnote) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.extraSmall,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                ) {
-                    Text(
-                        text = "FOOTNOTE",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isActive) {
-                    Box(
-                        modifier = Modifier
-                            .width(4.dp)
-                            .height(24.dp)
-                            .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                }
-                Text(
-                    text = text,
-                    style = when {
-                        isActive -> MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
-                        isFootnote -> MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
-                        else -> MaterialTheme.typography.bodyLarge
-                    },
-                    modifier = Modifier.weight(1f)
+            if (isActive) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(24.dp)
+                        .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall)
                 )
+                Spacer(modifier = Modifier.width(12.dp))
             }
+            Text(
+                text = text,
+                style = when {
+                    isActive -> MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
+                    isFootnote -> MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
+                    else -> MaterialTheme.typography.bodyLarge
+                },
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

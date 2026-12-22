@@ -6,7 +6,6 @@ import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.Environment
 import android.os.IBinder
-import android.os.RemoteException
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,47 +21,56 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
-import com.brahmadeo.supertonic.tts.service.IPlaybackListener
-import com.brahmadeo.supertonic.tts.service.IPlaybackService
+import androidx.lifecycle.lifecycleScope
+import com.brahmadeo.supertonic.tts.service.PlaybackListener
 import com.brahmadeo.supertonic.tts.service.PlaybackService
 import com.brahmadeo.supertonic.tts.ui.PlaybackScreen
 import com.brahmadeo.supertonic.tts.ui.theme.SupertonicTheme
-import com.brahmadeo.supertonic.tts.utils.EbookParser
+import com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils
+import com.brahmadeo.supertonic.tts.utils.SpeechPlanner
 import com.brahmadeo.supertonic.tts.utils.TextNormalizer
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class PlaybackActivity : ComponentActivity() {
 
-    private var playbackService: IPlaybackService? = null
+    private var playbackService: PlaybackService? = null
     private var isBound = false
+    private var splitJob: Job? = null
 
     // Reactive State
-    private var sentencesState = mutableStateOf<List<String>>(emptyList())
-    private var currentIndexState = mutableIntStateOf(-1)
-    private var isPlayingState = mutableStateOf(false)
-    private var isServiceActiveState = mutableStateOf(false)
-    private var isExportingState = mutableStateOf(false)
-    private var exportCurrentState = mutableIntStateOf(0)
-    private var exportTotalState = mutableIntStateOf(0)
-    private val sleepTimerSecondsState = mutableIntStateOf(0)
-    private val currentSpeedState = mutableFloatStateOf(1.10f)
+    private var sentences by mutableStateOf<List<String>>(emptyList())
+    private var currentIndex by mutableIntStateOf(-1)
+    private var isPlaying by mutableStateOf(false)
+    private var isServiceActive by mutableStateOf(false)
+    private var isExporting by mutableStateOf(false)
+    private var exportCurrent by mutableIntStateOf(0)
+    private var exportTotal by mutableIntStateOf(0)
+    private var sleepTimerSeconds by mutableIntStateOf(0)
+    private var currentSpeed by mutableFloatStateOf(PlaybackSpeedUtils.DEFAULT_PLAYBACK_SPEED)
+    private var isLoadingNext by mutableStateOf(false)
 
     // State persistence
     private var currentText = ""
     private var currentVoicePath = ""
-    private var currentSpeed = 1.10f
     private var currentSteps = 5
     private var currentLang = "en"
     private var currentBookPath: String? = null
@@ -71,8 +79,8 @@ class PlaybackActivity : ComponentActivity() {
     private var isRecreating = false
     /** True while showing a one-shot read (summary / screen reader): saved resume state must stay untouched. */
     private var viewingOneShot = false
-    private val isLoadingNextState = mutableStateOf(false)
-    private lateinit var ebookParser: EbookParser
+    /** From a new request until it is handed to the service, which may still be reading something else. */
+    private var isStarting = false
 
     companion object {
         const val EXTRA_TEXT = "extra_text"
@@ -85,123 +93,84 @@ class PlaybackActivity : ComponentActivity() {
         const val EXTRA_PAGE_INDEX = "extra_page_index"
     }
 
-    private val playbackListenerStub = object : IPlaybackListener.Stub() {
+    private val playbackListener = object : PlaybackListener {
         override fun onStateChanged(isPlaying: Boolean, hasContent: Boolean, isSynthesizing: Boolean) {
-            runOnUiThread {
-                isPlayingState.value = isPlaying
-                isServiceActiveState.value = isPlaying || isSynthesizing
-                if (isPlaying || isSynthesizing) syncOneShotMode()
-            }
+            this@PlaybackActivity.isPlaying = isPlaying
+            isServiceActive = isPlaying || isSynthesizing
+            if (isPlaying || isSynthesizing) syncOneShotMode()
         }
 
         override fun onProgress(current: Int, total: Int) {
-            runOnUiThread {
-                if (isExportingState.value) {
-                    exportCurrentState.intValue = current
-                    exportTotalState.intValue = total
-                } else {
-                    if (current == -1) {
-                        return@runOnUiThread
-                    }
-                    syncOneShotMode()
-                    currentIndexState.intValue = current
-                    updateIndexState(current)
-                    if (total > 0 && current !in 0 until total) {
-                        clearState()
-                    }
-                }
+            if (isExporting) {
+                exportCurrent = current
+                exportTotal = total
+                return
             }
+            if (current == -1) return
+            syncOneShotMode()
+            currentIndex = current
+            updateIndexState(current)
         }
 
         override fun onPlaybackStopped() {
-            runOnUiThread {
-                isPlayingState.value = false
-                isServiceActiveState.value = false
-            }
+            isPlaying = false
+            isServiceActive = false
         }
 
         override fun onExportComplete(success: Boolean, path: String) {
-            runOnUiThread {
-                if (!isExportingState.value) return@runOnUiThread
-                isExportingState.value = false
-                if (success) {
-                    Toast.makeText(this@PlaybackActivity, getString(R.string.saved_to_fmt, path), Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(this@PlaybackActivity, getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
-                }
+            if (!isExporting) return
+            isExporting = false
+            if (success) {
+                Toast.makeText(this@PlaybackActivity, getString(R.string.saved_to_fmt, path), Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this@PlaybackActivity, getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
             }
         }
 
         override fun onChapterChanged(newText: String, chapterHref: String?, pageIndex: Int) {
-            runOnUiThread {
-                if (viewingOneShot && !syncOneShotMode()) return@runOnUiThread
-                if (viewingOneShot) return@runOnUiThread
-                currentText = newText
-                currentChapterHref = chapterHref
-                currentPageIndex = pageIndex
-                currentIndexState.intValue = 0
-                setupList(newText)
-            }
+            if (viewingOneShot) syncOneShotMode()
+            if (viewingOneShot) return
+            currentText = newText
+            currentChapterHref = chapterHref
+            currentPageIndex = pageIndex
+            currentIndex = 0
+            setupList(newText)
         }
 
         override fun onTransitioningChanged(isTransitioning: Boolean) {
-            runOnUiThread {
-                isLoadingNextState.value = isTransitioning
-            }
+            isLoadingNext = isTransitioning
         }
 
         override fun onSleepTimerUpdated(secondsRemaining: Int) {
-            runOnUiThread {
-                sleepTimerSecondsState.intValue = secondsRemaining
-            }
+            sleepTimerSeconds = secondsRemaining
         }
 
         override fun onSpeedChanged(speed: Float) {
-            runOnUiThread {
-                currentSpeed = speed
-                currentSpeedState.floatValue = speed
-            }
+            currentSpeed = speed
         }
     }
 
     private val connection = object : ServiceConnection {
-        override fun onServiceConnected(className: ComponentName, service: IBinder) {
-            playbackService = IPlaybackService.Stub.asInterface(service)
-            try {
-                playbackService?.setListener(playbackListenerStub)
-                isBound = true
+        override fun onServiceConnected(className: ComponentName, binder: IBinder) {
+            val service = (binder as PlaybackService.LocalBinder).service
+            playbackService = service
+            isExporting = service.isExporting() // first, or its progress would count as the reading position
+            service.setListener(playbackListener)
 
-                val isResumeExtra = intent.getBooleanExtra("is_resume", false)
-                val hasTextExtra = intent.hasExtra(EXTRA_TEXT)
-                val shouldResume = isResumeExtra || isRecreating || !hasTextExtra
-                
-                if (shouldResume) {
-                    val serviceSpeed = try { playbackService?.speed ?: -1f } catch (_: Exception) { -1f }
-                    if (serviceSpeed > 0f) {
-                        currentSpeed = serviceSpeed
-                        currentSpeedState.floatValue = serviceSpeed
-                    }
-                    val serviceIndex = try { playbackService?.getCurrentIndex() ?: -1 } catch (_: Exception) { -1 }
-                    if (serviceIndex != -1) {
-                        currentIndexState.intValue = serviceIndex
-                    }
-                    restoreState()
-                } else {
-                    // New playback request (hasTextExtra is true and not a resume request).
-                    // setListener above reported the service's previous speed; the request wins.
-                    currentSpeed = intent.getFloatExtra(EXTRA_SPEED, 1.10f)
-                    currentSpeedState.floatValue = currentSpeed
-                    startPlaybackFromIntent()
+            if (isRecreating || isResumeRequest(intent)) {
+                syncFromService()
+                if (!service.isServiceActive()) {
+                    isPlaying = false
+                    isServiceActive = false
                 }
-            } catch (e: RemoteException) {
-                e.printStackTrace()
-                Toast.makeText(this@PlaybackActivity, "Failed to connect to playback service", Toast.LENGTH_SHORT).show()
-                finish()
+            } else {
+                // New playback request. setListener above reported the service's previous speed; the request wins.
+                currentSpeed = intent.getFloatExtra(EXTRA_SPEED, PlaybackSpeedUtils.DEFAULT_PLAYBACK_SPEED)
+                startPlaybackFromIntent()
             }
         }
 
         override fun onServiceDisconnected(arg0: ComponentName) {
-            isBound = false
             playbackService = null
         }
     }
@@ -210,12 +179,11 @@ class PlaybackActivity : ComponentActivity() {
         isRecreating = savedInstanceState != null
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        ebookParser = EbookParser(this)
         handleIntent(intent)
         setupUI()
 
         val intent = Intent(this, PlaybackService::class.java)
-        bindService(intent, connection, BIND_AUTO_CREATE)
+        isBound = bindService(intent, connection, BIND_AUTO_CREATE)
     }
 
     private fun setupUI() {
@@ -223,24 +191,19 @@ class PlaybackActivity : ComponentActivity() {
             SupertonicTheme(voiceFile = currentVoicePath) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     PlaybackScreen(
-                        sentences = sentencesState.value,
-                        currentIndex = currentIndexState.intValue,
-                        isPlaying = isPlayingState.value,
-                        isServiceActive = isServiceActiveState.value,
-                        isExporting = isExportingState.value,
-                        exportCurrent = exportCurrentState.intValue,
-                        exportTotal = exportTotalState.intValue,
-                        sleepTimerSecondsRemaining = sleepTimerSecondsState.intValue,
-                        currentSpeed = currentSpeedState.floatValue,
+                        sentences = sentences,
+                        currentIndex = currentIndex,
+                        isPlaying = isPlaying,
+                        isServiceActive = isServiceActive,
+                        isExporting = isExporting,
+                        exportCurrent = exportCurrent,
+                        exportTotal = exportTotal,
+                        sleepTimerSecondsRemaining = sleepTimerSeconds,
+                        currentSpeed = currentSpeed,
                         onSpeedChange = { newSpeed ->
                             currentSpeed = newSpeed
-                            currentSpeedState.floatValue = newSpeed
                             saveState()
-                            try {
-                                playbackService?.setSpeed(newSpeed)
-                            } catch (e: RemoteException) {
-                                e.printStackTrace()
-                            }
+                            playbackService?.setSpeed(newSpeed)
                         },
                         onBackClick = { finish() },
                         onHomeClick = {
@@ -255,16 +218,16 @@ class PlaybackActivity : ComponentActivity() {
                         onStopClick = { handleStop() },
                         onExportClick = { startExport() },
                         onCancelExportClick = {
-                            try { playbackService?.stop() } catch (_: Exception) {}
-                            if (isExportingState.value) {
-                                isExportingState.value = false
-                                Toast.makeText(this@PlaybackActivity, "Audio saving cancelled", Toast.LENGTH_SHORT).show()
+                            playbackService?.stop()
+                            if (isExporting) {
+                                isExporting = false
+                                Toast.makeText(this@PlaybackActivity, R.string.export_cancelled, Toast.LENGTH_SHORT).show()
                             }
                         },
                         onSleepTimerClick = { handleSleepTimerClick() }
                     )
 
-                    if (isLoadingNextState.value) {
+                    if (isLoadingNext) {
                         Surface(
                             modifier = Modifier.fillMaxSize().clickable(enabled = false) {},
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
@@ -276,7 +239,7 @@ class PlaybackActivity : ComponentActivity() {
                             ) {
                                 CircularProgressIndicator()
                                 Spacer(modifier = Modifier.height(16.dp))
-                                Text("Loading next chapter...", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.loading_next_chapter), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -291,14 +254,12 @@ class PlaybackActivity : ComponentActivity() {
         currentText = text
         currentLang = lang
         currentVoicePath = prefs.getString("last_voice_path", "") ?: ""
-        val rawSpeed = prefs.getFloat("last_speed", 1.10f)
-        currentSpeed = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(if (rawSpeed.isNaN()) 1.10f else rawSpeed)
-        currentSpeedState.floatValue = currentSpeed
+        currentSpeed = PlaybackSpeedUtils.readSaved(prefs, "last_speed")
         currentSteps = prefs.getInt("last_steps", 5)
         currentBookPath = null
         currentChapterHref = null
         currentPageIndex = -1
-        currentIndexState.intValue = -1
+        currentIndex = -1
     }
 
     /** Loads the saved book/article resume state into memory and leaves one-shot view mode. */
@@ -307,71 +268,67 @@ class PlaybackActivity : ComponentActivity() {
         val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
         currentText = prefs.getString("last_text", "") ?: ""
         currentVoicePath = prefs.getString("last_voice_path", "") ?: ""
-        val rawSpeed = prefs.getFloat("last_speed", 1.10f)
-        val validatedSpeed = if (rawSpeed.isNaN()) 1.10f else rawSpeed
-        currentSpeed = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(validatedSpeed)
-        currentSpeedState.floatValue = currentSpeed
+        currentSpeed = PlaybackSpeedUtils.readSaved(prefs, "last_speed")
         currentSteps = prefs.getInt("last_steps", 5)
         currentLang = prefs.getString("last_lang", "en") ?: "en"
-        currentIndexState.intValue = prefs.getInt("last_index", 0)
+        currentIndex = prefs.getInt("last_index", 0)
         currentBookPath = prefs.getString("last_book_path", null)
         currentChapterHref = prefs.getString("last_chapter_href", null)
         currentPageIndex = prefs.getInt("last_page_index", -1)
     }
 
-    /**
-     * Keeps the view in step with the service's session kind (UI thread).
-     * Returns true if the mode switched (list was rebuilt).
-     */
-    private fun syncOneShotMode(): Boolean {
-        val osText = PlaybackService.oneShotText
-        if (!viewingOneShot) {
-            if (osText != null && PlaybackService.oneShotActive) {
-                enterOneShotView(osText, PlaybackService.oneShotLang ?: "en")
-                val idx = try { playbackService?.getCurrentIndex() ?: -1 } catch (_: Exception) { -1 }
-                if (idx != -1) currentIndexState.intValue = idx
-                setupList(currentText)
-                return true
-            }
-        } else if (!PlaybackService.oneShotActive) {
-            val active = try { playbackService?.isServiceActive == true } catch (_: Exception) { false }
-            if (active) {
-                applySavedState()
-                val idx = try { playbackService?.getCurrentIndex() ?: -1 } catch (_: Exception) { -1 }
-                if (idx != -1) currentIndexState.intValue = idx
-                setupList(currentText)
-                return true
-            }
-        }
-        return false
+    /** Takes over speed and position from the service, when it has them. */
+    private fun syncFromService() {
+        val service = playbackService ?: return
+        val speed = service.getSpeed()
+        if (speed > 0f) currentSpeed = speed
+        val index = service.getCurrentIndex()
+        if (index != -1) currentIndex = index
     }
 
+    /**
+     * Keeps the view in step with the service's session kind (UI thread).
+     */
+    private fun syncOneShotMode() {
+        if (isStarting) return
+        if (isExporting) return // an export also counts as active, but says nothing about what is read
+        val osText = PlaybackService.oneShotText
+        if (!viewingOneShot) {
+            if (osText == null || !PlaybackService.oneShotActive) return
+            enterOneShotView(osText, PlaybackService.oneShotLang ?: "en")
+        } else {
+            if (PlaybackService.oneShotActive || playbackService?.isServiceActive() != true) return
+            applySavedState()
+        }
+        val index = playbackService?.getCurrentIndex() ?: -1
+        if (index != -1) currentIndex = index
+        setupList(currentText)
+    }
+
+    private fun isResumeRequest(intent: Intent): Boolean =
+        intent.getBooleanExtra("is_resume", false) || !intent.hasExtra(EXTRA_TEXT)
+
     private fun handleIntent(intent: Intent) {
-        val isResumeExtra = intent.getBooleanExtra("is_resume", false)
-        val hasTextExtra = intent.hasExtra(EXTRA_TEXT)
-        val shouldResume = isResumeExtra || isRecreating || !hasTextExtra
-        
         val oneShotText = PlaybackService.oneShotText
-        if (isResumeExtra && intent.getBooleanExtra("is_oneshot", false) && oneShotText != null) {
+        if (intent.getBooleanExtra("is_resume", false) && intent.getBooleanExtra("is_oneshot", false) && oneShotText != null) {
             enterOneShotView(oneShotText, PlaybackService.oneShotLang ?: "en")
-        } else if (shouldResume) {
+        } else if (isRecreating || isResumeRequest(intent)) {
             applySavedState()
         } else {
+            isStarting = true
             viewingOneShot = false
             currentText = intent.getStringExtra(EXTRA_TEXT) ?: ""
             currentVoicePath = intent.getStringExtra(EXTRA_VOICE_PATH) ?: ""
-            currentSpeed = intent.getFloatExtra(EXTRA_SPEED, 1.10f)
-            currentSpeedState.floatValue = currentSpeed
+            currentSpeed = intent.getFloatExtra(EXTRA_SPEED, PlaybackSpeedUtils.DEFAULT_PLAYBACK_SPEED)
             currentSteps = intent.getIntExtra(EXTRA_STEPS, 5)
             currentLang = intent.getStringExtra(EXTRA_LANG) ?: "en"
             currentBookPath = intent.getStringExtra(EXTRA_BOOK_PATH)
             currentChapterHref = intent.getStringExtra(EXTRA_CHAPTER_HREF)
             currentPageIndex = intent.getIntExtra(EXTRA_PAGE_INDEX, -1)
-            
+
             // Reset state for new playback
-            currentIndexState.intValue = -1
-            isExportingState.value = false
-            
+            currentIndex = -1
+            isExporting = false
 
             saveState()
         }
@@ -382,54 +339,13 @@ class PlaybackActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         syncOneShotMode()
-        val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
-        val newText = prefs.getString("last_text", "") ?: ""
+        val newText = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).getString("last_text", "") ?: ""
         if (!viewingOneShot && newText.isNotEmpty() && newText != currentText) {
-            currentText = newText
-            currentVoicePath = prefs.getString("last_voice_path", "") ?: ""
-            val rawSpeed = prefs.getFloat("last_speed", 1.10f)
-            val validatedSpeed = if (rawSpeed.isNaN()) 1.10f else rawSpeed
-            currentSpeed = com.brahmadeo.supertonic.tts.utils.PlaybackSpeedUtils.clampPlaybackSpeed(validatedSpeed)
-            currentSpeedState.floatValue = currentSpeed
-            currentSteps = prefs.getInt("last_steps", 5)
-            currentLang = prefs.getString("last_lang", "en") ?: "en"
-            currentBookPath = prefs.getString("last_book_path", null)
-            currentChapterHref = prefs.getString("last_chapter_href", null)
-            currentPageIndex = prefs.getInt("last_page_index", -1)
-            
-            val serviceIndex = try { playbackService?.getCurrentIndex() ?: -1 } catch (_: Exception) { -1 }
-            currentIndexState.intValue = if (serviceIndex != -1) serviceIndex else prefs.getInt("last_index", 0)
-            
+            applySavedState()
             setupList(currentText)
-        } else {
-            if (isBound && playbackService != null) {
-                try {
-                    val serviceSpeed = playbackService?.speed ?: -1f
-                    if (serviceSpeed > 0f) {
-                        currentSpeed = serviceSpeed
-                        currentSpeedState.floatValue = serviceSpeed
-                    }
-                    val serviceIndex = playbackService?.getCurrentIndex() ?: -1
-                    if (serviceIndex != -1) {
-                        currentIndexState.intValue = serviceIndex
-                    }
-                } catch (e: RemoteException) {
-                    e.printStackTrace()
-                }
-            }
         }
-
-        if (isBound && playbackService != null) {
-            try {
-                playbackService?.setListener(playbackListenerStub)
-            } catch (e: RemoteException) {
-                e.printStackTrace()
-            }
-        }
-    }
-
-    override fun onPause() {
-        super.onPause()
+        syncFromService()
+        playbackService?.setListener(playbackListener)
     }
 
     private val playbackReceiver = object : android.content.BroadcastReceiver() {
@@ -457,112 +373,77 @@ class PlaybackActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        try {
-            unregisterReceiver(playbackReceiver)
-        } catch (_: Exception) {}
+        unregisterReceiver(playbackReceiver)
     }
 
     private fun handleSleepTimerClick() {
         val service = playbackService
-        if (!isBound || service == null) {
+        if (service == null) {
             Toast.makeText(this, "Playback service not ready", Toast.LENGTH_SHORT).show()
             return
         }
-        val currentSeconds = try { service.getSleepTimerSeconds() } catch (_: RemoteException) { 0 }
+        val currentSeconds = service.getSleepTimerSeconds()
         val nextMinutes = when {
             currentSeconds == 0 -> 10
             currentSeconds <= 10 * 60 -> 20
             currentSeconds <= 20 * 60 -> 30
             else -> 0
         }
-        
-        try {
-            service.setSleepTimer(nextMinutes)
-            if (nextMinutes == 0) {
-                Toast.makeText(this, "Sleep timer turned off", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Sleep timer set to $nextMinutes minutes", Toast.LENGTH_SHORT).show()
-            }
-            sleepTimerSecondsState.intValue = nextMinutes * 60
-        } catch (e: RemoteException) {
-            e.printStackTrace()
-            Toast.makeText(this, "Failed to set sleep timer", Toast.LENGTH_SHORT).show()
+
+        service.setSleepTimer(nextMinutes)
+        if (nextMinutes == 0) {
+            Toast.makeText(this, "Sleep timer turned off", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Sleep timer set to $nextMinutes minutes", Toast.LENGTH_SHORT).show()
         }
+        sleepTimerSeconds = nextMinutes * 60
     }
 
     private fun setupList(text: String) {
-        val normalizer = TextNormalizer()
         // Must split exactly like PlaybackService, or highlighting drifts from the audio.
-        val splitLang = com.brahmadeo.supertonic.tts.utils.SpeechPlanner.splitLang(
-            currentLang, TextNormalizer.isAutoLangEnabled(this)
-        )
-        val sentences = normalizer.splitIntoSentences(text, splitLang)
-        sentencesState.value = sentences
+        val splitLang = SpeechPlanner.splitLang(currentLang, TextNormalizer.isAutoLangEnabled(this))
+        splitJob?.cancel()
+        // Off the UI thread: a book chapter is hundreds of KB.
+        splitJob = lifecycleScope.launch {
+            sentences = withContext(Dispatchers.Default) { TextNormalizer().splitIntoSentences(text, splitLang) }
+        }
     }
 
     private fun handlePlayPause() {
-        try {
-            if (isPlayingState.value) {
-                // Real pause: keeps the AudioTrack, the buffered audio and the producer state.
-                playbackService?.pause()
-            } else if (isServiceActiveState.value) {
-                // Paused session still alive in the service: resume without re-synthesizing.
-                playbackService?.play()
-            } else {
-                if (currentIndexState.intValue >= 0) {
-                    playFromIndex(currentIndexState.intValue)
-                } else {
-                    startPlaybackFromIntent()
-                }
-            }
-        } catch (e: RemoteException) {
-            e.printStackTrace()
+        if (isPlaying) {
+            // Real pause: keeps the AudioTrack, the buffered audio and the producer state.
+            playbackService?.pause()
+        } else if (isServiceActive) {
+            // Paused session still alive in the service: resume without re-synthesizing.
+            playbackService?.play()
+        } else if (currentIndex >= 0) {
+            playFromIndex(currentIndex)
+        } else {
+            startPlaybackFromIntent()
         }
     }
 
     private fun handleStop() {
-        try {
-            playbackService?.stop()
-        } catch (_: RemoteException) { }
-        clearState()
+        playbackService?.stop()
+        // Now, because the service may need a moment to end and home must not offer "Resume" until then.
+        if (!viewingOneShot) getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit { putBoolean("is_playing", false) }
         finish()
     }
 
     private fun startPlaybackFromIntent() {
-        if (currentText.isEmpty()) return
-        if (viewingOneShot) {
-            replayOneShot(0)
-            return
-        }
-        saveState()
-        try {
-            playbackService?.speed = currentSpeed
-            playbackService?.synthesizeAndPlay(currentText, currentLang, currentVoicePath, currentSpeed, currentSteps, 0)
-        } catch (e: RemoteException) {
-            e.printStackTrace()
-        }
-    }
-
-    private fun replayOneShot(index: Int) {
-        try {
-            playbackService?.speakOnceFrom(currentText, currentLang, currentVoicePath, currentSpeed, currentSteps, index)
-        } catch (e: RemoteException) {
-            e.printStackTrace()
-        }
+        if (!viewingOneShot && currentText.isNotEmpty()) playbackService?.setSpeed(currentSpeed)
+        playFromIndex(0)
+        isStarting = false
     }
 
     private fun playFromIndex(index: Int) {
         if (currentText.isEmpty()) return
         if (viewingOneShot) {
-            replayOneShot(index)
+            playbackService?.speakOnceFrom(currentText, currentLang, currentVoicePath, currentSpeed, currentSteps, index)
             return
         }
         saveState()
-        try {
-            playbackService?.synthesizeAndPlay(currentText, currentLang, currentVoicePath, currentSpeed, currentSteps, index)
-        } catch (e: RemoteException) {
-            e.printStackTrace()
-        }
+        playbackService?.synthesizeAndPlay(currentText, currentLang, currentVoicePath, currentSpeed, currentSteps, index)
     }
 
     private fun saveState() {
@@ -594,44 +475,14 @@ class PlaybackActivity : ComponentActivity() {
         }
     }
 
-    private fun clearState() {
-        if (viewingOneShot) return
-        getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).edit {
-            putBoolean("is_playing", false)
-        }
-    }
-
-    private fun restoreState() {
-        try {
-            if (playbackService?.isServiceActive == false) {
-                  playbackListenerStub.onStateChanged(false, true, false)
-            }
-        } catch (_: RemoteException) { }
-    }
-
     private fun getExportFileName(text: String): String {
-        val cleanText = text.trim()
-        if (cleanText.isEmpty()) {
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            return "Supertonic_TTS_$timestamp.wav"
-        }
-        
-        // Split by whitespace and grab up to 5 words
-        val words = cleanText.split(Regex("\\s+")).take(5)
-        
-        // Sanitize each word to allow only alphanumeric characters
-        val sanitizedWords = words.map { word ->
-            word.filter { it.isLetterOrDigit() }
-        }.filter { it.isNotEmpty() }
-        
-        val baseName = if (sanitizedWords.isEmpty()) {
-            "Supertonic_TTS"
-        } else {
-            sanitizedWords.joinToString("_")
-        }
-        
+        val base = text.trim().split(Regex("\\s+")).take(5)
+            .map { word -> word.filter(Char::isLetterOrDigit) }
+            .filter { it.isNotEmpty() }
+            .joinToString("_")
+            .ifEmpty { "Supertonic_TTS" }
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        return "${baseName}_$timestamp.wav"
+        return "${base}_$timestamp.wav"
     }
 
     private fun startExport() {
@@ -640,48 +491,32 @@ class PlaybackActivity : ComponentActivity() {
             return
         }
 
-        exportCurrentState.intValue = 0
-        exportTotalState.intValue = sentencesState.value.size
-        isExportingState.value = true
+        exportCurrent = 0
+        exportTotal = sentences.size
+        isExporting = true
 
         val filename = getExportFileName(currentText)
         val appDir = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: File(filesDir, "Music")
         if (!appDir.exists()) appDir.mkdirs()
         val file = File(appDir, filename)
 
-        try {
-            playbackService?.exportAudio(currentText, currentLang, currentVoicePath, currentSpeed, currentSteps, file.absolutePath)
-        } catch (e: RemoteException) {
-            e.printStackTrace()
-            isExportingState.value = false
-            Toast.makeText(this, getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
-        }
+        playbackService?.exportAudio(currentText, currentLang, currentVoicePath, currentSpeed, currentSteps, file.absolutePath)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        if (isBound) {
-            try {
-                playbackService?.removeListener(playbackListenerStub)
-            } catch (_: Exception) { }
-            unbindService(connection)
-            isBound = false
-        }
+        playbackService?.removeListener(playbackListener)
+        if (isBound) unbindService(connection)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
-        
+
         // If a new playback intent is delivered, trigger playback start
-        val isResumeExtra = intent.getBooleanExtra("is_resume", false)
-        val hasTextExtra = intent.hasExtra(EXTRA_TEXT)
-        val shouldResume = isResumeExtra || !hasTextExtra
-        if (!shouldResume && isBound) {
+        if (!isResumeRequest(intent) && playbackService != null) {
             startPlaybackFromIntent()
         }
     }
-
-
 }

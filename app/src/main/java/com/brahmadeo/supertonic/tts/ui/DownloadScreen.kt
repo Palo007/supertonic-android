@@ -1,5 +1,6 @@
 package com.brahmadeo.supertonic.tts.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -8,23 +9,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import com.brahmadeo.supertonic.tts.R
-import com.brahmadeo.supertonic.tts.ui.components.WavyLinearProgressIndicator
+import com.brahmadeo.supertonic.tts.viewmodel.DownloadState
 
+private const val BYTES_PER_MB = 1024.0 * 1024.0
+
+/** [onClose] stops the download or leaves a failed one; null if the app has no other model to go back to. */
 @Composable
-fun DownloadScreen(
-    status: String,
-    progress: Float,
-    version: String,
-    downloadedBytes: Long = 0L,
-    totalBytes: Long = 0L,
-    error: String? = null,
-    onRetry: () -> Unit = {}
-) {
-    val message = when (version) {
-        "v2" -> stringResource(R.string.download_message_v2)
-        "v3" -> stringResource(R.string.download_message_v3)
-        else -> stringResource(R.string.download_message_v1)
-    }
+fun DownloadScreen(state: DownloadState, onRetry: () -> Unit, onClose: (() -> Unit)?) {
+    BackHandler(enabled = onClose != null) { onClose?.invoke() }
+    val error = state.error
+    val message = stringResource(if (state.version == "v1") R.string.download_message_v1 else R.string.download_message_v3)
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -52,24 +46,21 @@ fun DownloadScreen(
             
             if (error == null) {
                 Spacer(modifier = Modifier.height(32.dp))
-                WavyLinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
+                LinearProgressIndicator(
+                    progress = { state.progress },
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = status,
+                    text = state.status,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                val mbText = if (totalBytes > 0) {
-                    val downloaded = downloadedBytes / (1024.0 * 1024.0)
-                    val total = totalBytes / (1024.0 * 1024.0)
-                    "%.1f / %.1f MB".format(downloaded, total)
-                } else if (downloadedBytes > 0) {
-                    "%.1f MB".format(downloadedBytes / (1024.0 * 1024.0))
-                } else {
-                    ""
+                val done = state.doneBytes / BYTES_PER_MB
+                val mbText = when {
+                    state.totalBytes > 0 -> "%.1f / %.1f MB".format(done, state.totalBytes / BYTES_PER_MB)
+                    state.doneBytes > 0 -> "%.1f MB".format(done)
+                    else -> ""
                 }
                 if (mbText.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -81,11 +72,14 @@ fun DownloadScreen(
                 }
             } else {
                 Spacer(modifier = Modifier.height(32.dp))
-                Button(
-                    onClick = onRetry,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) {
+                Button(onClick = onRetry) {
                     Text(stringResource(R.string.retry_download))
+                }
+            }
+            if (onClose != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                TextButton(onClick = onClose) {
+                    Text(stringResource(if (error == null) R.string.cancel else R.string.close_button))
                 }
             }
         }

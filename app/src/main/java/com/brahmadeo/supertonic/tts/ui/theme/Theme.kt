@@ -1,4 +1,3 @@
-@file:Suppress("DEPRECATION")
 package com.brahmadeo.supertonic.tts.ui.theme
 
 import android.app.Activity
@@ -12,57 +11,28 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Indigo80,
-    secondary = IndigoGrey80,
-    tertiary = Teal80,
-    surface = SurfaceDark,
-    surfaceContainer = SurfaceContainerDark
+private fun dark(primary: Color, secondary: Color) = darkColorScheme(
+    primary = primary, secondary = secondary, tertiary = Teal80, surface = SurfaceDark, surfaceContainer = SurfaceContainerDark
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = Indigo40,
-    secondary = IndigoGrey40,
-    tertiary = Teal40,
-    surface = SurfaceLight,
-    surfaceContainer = SurfaceContainerLight
+private fun light(primary: Color, secondary: Color) = lightColorScheme(
+    primary = primary, secondary = secondary, tertiary = Teal40, surface = SurfaceLight, surfaceContainer = SurfaceContainerLight
 )
 
-private val FemaleDarkColorScheme = darkColorScheme(
-    primary = Pink80,
-    secondary = PinkGrey80,
-    tertiary = Teal80,
-    surface = SurfaceDark,
-    surfaceContainer = SurfaceContainerDark
-)
+private val DarkColorScheme = dark(Indigo80, IndigoGrey80)
+private val LightColorScheme = light(Indigo40, IndigoGrey40)
+private val FemaleDarkColorScheme = dark(Pink80, PinkGrey80)
+private val FemaleLightColorScheme = light(Pink40, Pink40)
+private val MaleDarkColorScheme = dark(Blue80, BlueGrey80)
+private val MaleLightColorScheme = light(Blue40, BlueGrey40)
 
-private val FemaleLightColorScheme = lightColorScheme(
-    primary = Pink40,
-    secondary = PinkGrey40,
-    tertiary = Teal40,
-    surface = SurfaceLight,
-    surfaceContainer = SurfaceContainerLight
-)
-
-private val MaleDarkColorScheme = darkColorScheme(
-    primary = Blue80,
-    secondary = BlueGrey80,
-    tertiary = Teal80,
-    surface = SurfaceDark,
-    surfaceContainer = SurfaceContainerDark
-)
-
-private val MaleLightColorScheme = lightColorScheme(
-    primary = Blue40,
-    secondary = BlueGrey40,
-    tertiary = Teal40,
-    surface = SurfaceLight,
-    surfaceContainer = SurfaceContainerLight
-)
+/** Built-in voices are F1.json to M5.json, optionally followed by the mix ("a;b;0.5"). Own voices may start with F or M too. */
+private val BUILT_IN_VOICE = Regex("([FM])\\d\\.json(;.*)?")
 
 @Composable
 fun SupertonicTheme(
@@ -77,13 +47,10 @@ fun SupertonicTheme(
             .getString("selected_voice", "F3.json")
     }
 
+    val gender = effectiveVoiceFile?.substringAfterLast('/')?.let { BUILT_IN_VOICE.matchEntire(it)?.groupValues?.get(1) }
     val colorScheme = when {
-        effectiveVoiceFile?.substringAfterLast('/')?.startsWith("F") == true -> {
-            if (darkTheme) FemaleDarkColorScheme else FemaleLightColorScheme
-        }
-        effectiveVoiceFile?.substringAfterLast('/')?.startsWith("M") == true -> {
-            if (darkTheme) MaleDarkColorScheme else MaleLightColorScheme
-        }
+        gender == "F" -> if (darkTheme) FemaleDarkColorScheme else FemaleLightColorScheme
+        gender == "M" -> if (darkTheme) MaleDarkColorScheme else MaleLightColorScheme
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }

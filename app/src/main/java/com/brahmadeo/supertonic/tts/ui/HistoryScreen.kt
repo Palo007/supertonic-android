@@ -1,5 +1,6 @@
 package com.brahmadeo.supertonic.tts.ui
 
+import android.text.format.DateUtils
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.TextSnippet
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
@@ -21,19 +21,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.brahmadeo.supertonic.tts.ui.components.EmptyState
+import com.brahmadeo.supertonic.tts.ui.components.SwipeToDeleteContainer
 import com.brahmadeo.supertonic.tts.utils.HistoryItem
 import com.brahmadeo.supertonic.tts.utils.HistoryManager
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-import androidx.compose.ui.tooling.preview.Preview
-import com.brahmadeo.supertonic.tts.ui.theme.SupertonicTheme
-import androidx.compose.ui.platform.LocalLocale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -47,13 +49,19 @@ fun HistoryScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
 
-    fun refreshHistory() {
-        historyItems = HistoryManager.loadHistory(context)
+    val scope = rememberCoroutineScope()
+
+    /** Runs [change] and reads the list again, both off the main thread. */
+    fun update(change: () -> Unit = {}) {
+        scope.launch {
+            historyItems = withContext(Dispatchers.IO) {
+                change()
+                HistoryManager.loadHistory(context)
+            }
+        }
     }
 
-    LaunchedEffect(Unit) {
-        refreshHistory()
-    }
+    LaunchedEffect(Unit) { update() }
 
     val filteredItems = remember(historyItems, searchQuery) {
         if (searchQuery.isEmpty()) {
@@ -64,21 +72,14 @@ fun HistoryScreen(
     }
 
     val groupedItems = remember(filteredItems) {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val dayFormat = DateTimeFormatter.ofPattern("MMMM dd", Locale.getDefault())
         filteredItems.groupBy { item ->
-            val calendar = Calendar.getInstance()
-            val today = calendar.get(Calendar.DAY_OF_YEAR)
-            val year = calendar.get(Calendar.YEAR)
-            
-            calendar.timeInMillis = item.timestamp
-            val itemDay = calendar.get(Calendar.DAY_OF_YEAR)
-            val itemYear = calendar.get(Calendar.YEAR)
-
-            when (itemYear) {
-                year if itemDay == today -> "Today"
-                year if itemDay == today - 1 -> "Yesterday"
-                else -> {
-                    SimpleDateFormat("MMMM dd", Locale.getDefault()).format(Date(item.timestamp))
-                }
+            when (val day = Instant.ofEpochMilli(item.timestamp).atZone(zone).toLocalDate()) {
+                today -> "Today"
+                today.minusDays(1) -> "Yesterday"
+                else -> day.format(dayFormat)
             }
         }
     }
@@ -91,8 +92,7 @@ fun HistoryScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        HistoryManager.clearHistory(context)
-                        historyItems = emptyList()
+                        update { HistoryManager.clearHistory(context) }
                         showClearDialog = false
                     }
                 ) {
@@ -163,7 +163,11 @@ fun HistoryScreen(
                 .padding(paddingValues)
         ) {
             if (filteredItems.isEmpty()) {
-                EmptyHistoryState(isSearching = searchQuery.isNotEmpty())
+                if (searchQuery.isNotEmpty()) {
+                    EmptyState(Icons.Default.Search, "No matches found", "Try a different search term")
+                } else {
+                    EmptyState(Icons.Default.History, "No history yet", "Your synthesized texts will appear here")
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -188,10 +192,7 @@ fun HistoryScreen(
                         }
                         items(items, key = { it.timestamp }) { item ->
                             SwipeToDeleteContainer(
-                                onDelete = {
-                                    HistoryManager.deleteItem(context, item)
-                                    refreshHistory()
-                                }
+                                onDelete = { update { HistoryManager.deleteItem(context, item) } }
                             ) {
                                 HistoryItemRow(item = item, onClick = { onItemClick(item) })
                             }
@@ -203,52 +204,15 @@ fun HistoryScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SwipeToDeleteContainer(
-    onDelete: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    val dismissState = rememberSwipeToDismissBoxState()
-
-    LaunchedEffect(dismissState.currentValue) {
-        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
-            onDelete()
-            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
-        }
-    }
-
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            val color = when (dismissState.dismissDirection) {
-                SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
-                else -> Color.Transparent
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(color, MaterialTheme.shapes.medium)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Icon(
-                    Icons.Default.Delete,
-                    contentDescription = "Delete",
-                    tint = MaterialTheme.colorScheme.onErrorContainer
-                )
-            }
-        },
-        content = { content() }
-    )
-}
-
 @Composable
 fun HistoryItemRow(
     item: HistoryItem,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    val time = remember(item.timestamp) {
+        DateUtils.formatDateTime(context, item.timestamp, DateUtils.FORMAT_SHOW_TIME)
+    }
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -298,51 +262,12 @@ fun HistoryItemRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = SimpleDateFormat("HH:mm", LocalLocale.current.platformLocale).format(Date(item.timestamp)),
+                        text = time,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-fun EmptyHistoryState(isSearching: Boolean) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            if (isSearching) Icons.Default.Search else Icons.Default.History,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.outlineVariant
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = if (isSearching) "No matches found" else "No history yet",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = if (isSearching) "Try a different search term" else "Your synthesized texts will appear here",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-fun HistoryScreenPreview() {
-    SupertonicTheme {
-        HistoryScreen(onBackClick = {}, onItemClick = {})
     }
 }
