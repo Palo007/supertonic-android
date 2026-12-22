@@ -1,8 +1,9 @@
 package com.brahmadeo.supertonic.tts.utils.sk
 
+import com.brahmadeo.supertonic.tts.utils.LanguageDetector
+import com.brahmadeo.supertonic.tts.utils.UnicodeRegex
 import org.json.JSONObject
 import java.text.Normalizer
-import java.util.regex.Matcher
 import java.util.regex.Pattern
 
 /**
@@ -89,20 +90,6 @@ object SlovakTextNormalizer {
         "napr." to "napríklad",
     )
 
-    /** Tokens that end in a dot but do not end a sentence (same list as Python). */
-    val NON_TERMINAL_ABBREV: Set<String> = setOf(
-        // Slovak
-        "napr.", "atď.", "atd.", "apod.", "tzn.", "tzv.", "resp.", "t.j.", "tj.",
-        "str.", "č.", "mil.", "mld.", "tis.", "hod.", "min.", "sek.", "cca.",
-        "roč.", "obr.", "tab.", "odst.", "písm.", "zb.", "s.r.o.", "a.s.",
-        "prof.", "doc.", "ing.", "mgr.", "bc.", "phdr.", "mudr.", "judr.", "rndr.",
-        // English
-        "e.g.", "i.e.", "etc.", "vs.", "approx.", "cf.", "al.", "fig.", "no.",
-        "inc.", "ltd.", "co.", "corp.", "dept.", "est.", "dr.", "mr.", "mrs.",
-        "ms.", "st.", "jr.", "sr.", "sen.", "gen.", "gov.", "rev.", "ave.",
-        "vol.", "pp.", "ed.", "eds.", "trans.", "a.m.", "p.m.",
-    )
-
     private val DAY_UNITS = arrayOf(
         "prvého", "druhého", "tretieho", "štvrtého", "piateho", "šiesteho",
         "siedmeho", "ôsmeho", "deviateho", "desiateho", "jedenásteho",
@@ -154,10 +141,8 @@ object SlovakTextNormalizer {
     private const val SPACES = "    " // normal, no-break, narrow no-break, thin
     private const val SYMBOLS = "€\$£"
     private const val AMOUNT = "\\d+(?:[.,]\\d+)?"
-    private val U = com.brahmadeo.supertonic.tts.utils.UnicodeRegex.FLAG
-
-    private fun re(p: String, ignoreCase: Boolean = false): Pattern =
-        Pattern.compile(p, if (ignoreCase) U or Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE else U)
+    private fun re(p: String, ignoreCase: Boolean = false): Regex =
+        UnicodeRegex.regex(p, if (ignoreCase) Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE else 0)
 
     private val ISO_DATE_RE = re("(?<!\\d)(\\d{4})-(\\d{2})-(\\d{2})(?!\\d)")
     private val DOT_ISO_DATE_RE = re("(?<!\\w)(\\d{4})\\.(\\d{1,2})\\.(\\d{1,2})(?!\\d)")
@@ -180,42 +165,20 @@ object SlovakTextNormalizer {
     private val SPACE_RUN_RE = re("[$SPACES\\t]{2,}")
     private val CENTS_RE = re("(\\d+)[.,](\\d{2})")
     private val SK_ORDINAL_RE = re("(?<!\\d)(\\d{1,2})\\.[$SPACES]+([^\\W\\d_]+)")
-    private val WORD_BEFORE_RE = re("([^\\W\\d_]+)[$SPACES]*$")
+    private val WORD_BEFORE_RE = re("([^\\W\\d_]+)[$SPACES]*$").toPattern() // needs region()
     private val DIGITS_RE = re("\\d+")
     private const val JOINERS = ".,:/-"
 
-    private val SK_ABBREV_RE: Pattern = run {
+    private val SK_ABBREV_RE: Regex = run {
         val body = SK_ABBREV.keys.sortedByDescending { it.length }.joinToString("|") { Pattern.quote(it) }
         re("(?<!\\w)($body)(?!\\w)", ignoreCase = true)
     }
 
-    private val MONTHS_BY_PLAIN: Map<String, String> = MONTHS_GEN.associateBy { stripAccents(it) }
+    private val MONTHS_BY_PLAIN: Map<String, String> = MONTHS_GEN.associateBy { LanguageDetector.stripDiacritics(it) }
 
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
-    private fun Pattern.sub(text: String, f: (Matcher) -> String): String {
-        val m = matcher(text)
-        var last = 0
-        var sb: StringBuilder? = null
-        while (m.find()) {
-            if (sb == null) sb = StringBuilder(text.length + 16)
-            sb.append(text, last, m.start())
-            sb.append(f(m))
-            last = m.end()
-        }
-        if (sb == null) return text
-        sb.append(text, last, text.length)
-        return sb.toString()
-    }
-
-    private fun stripAccents(word: String): String {
-        val d = Normalizer.normalize(word.lowercase(), Normalizer.Form.NFD)
-        val sb = StringBuilder(d.length)
-        for (c in d) if (Character.getType(c) != Character.NON_SPACING_MARK.toInt()) sb.append(c)
-        return sb.toString()
-    }
-
     private fun skForm(amount: String, forms: Array<String>): String {
         if (',' in amount || '.' in amount) return forms[DEC]
         val t = amount.trimStart('0')
@@ -235,8 +198,8 @@ object SlovakTextNormalizer {
         if (digits.length <= 2) spellInt(digits, 'f')
         else digits.map { spellInt(it.toString(), 'f') }.joinToString(" ")
 
-    private fun stripGroups(m: Matcher): String =
-        m.group(1) + m.group(2).filter { it.isDigit() }
+    private fun stripGroups(m: MatchResult): String =
+        m.groupValues[1] + m.groupValues[2].filter { it.isDigit() }
 
     private fun validDM(day: Int, month: Int) = month in 1..12 && day in 1..31
 
@@ -253,30 +216,27 @@ object SlovakTextNormalizer {
 
     private fun dates(text0: String): String {
         var text = text0
-        text = ISO_DATE_RE.sub(text) { m ->
-            val month = m.group(2).toInt()
-            val day = m.group(3).toInt()
-            if (!validDM(day, month)) m.group() else "$day. $month. ${m.group(1)}"
+        for (yearFirst in listOf(ISO_DATE_RE, DOT_ISO_DATE_RE)) {
+            text = yearFirst.replace(text) { m ->
+                val month = m.groupValues[2].toInt()
+                val day = m.groupValues[3].toInt()
+                if (!validDM(day, month)) m.value else "$day. $month. ${m.groupValues[1]}"
+            }
         }
-        text = DOT_ISO_DATE_RE.sub(text) { m ->
-            val month = m.group(2).toInt()
-            val day = m.group(3).toInt()
-            if (!validDM(day, month)) m.group() else "$day. $month. ${m.group(1)}"
+        text = COMPACT_DATE_RE.replace(text) { m ->
+            val day = m.groupValues[1].toInt()
+            val month = m.groupValues[2].toInt()
+            if (!validDM(day, month)) m.value else "$day. $month. ${m.groupValues[3]}"
         }
-        text = COMPACT_DATE_RE.sub(text) { m ->
-            val day = m.group(1).toInt()
-            val month = m.group(2).toInt()
-            if (!validDM(day, month)) m.group() else "$day. $month. ${m.group(3)}"
-        }
-        return SPOKEN_DATE_RE.sub(text) { m ->
-            val day = m.group(1).toInt()
-            val month = m.group(2).toInt()
-            val year: String? = m.group(3)
+        return SPOKEN_DATE_RE.replace(text) { m ->
+            val day = m.groupValues[1].toInt()
+            val month = m.groupValues[2].toInt()
+            val year = m.groupValues[3]
             if (!validDM(day, month)) {
-                m.group()
+                m.value
             } else {
                 val said = "${dayOrdinal(day)} ${MONTHS_GEN[month - 1]}"
-                if (year != null) "$said ${spellInt(year)}" else said
+                if (year.isNotEmpty()) "$said ${spellInt(year)}" else said
             }
         }
     }
@@ -289,19 +249,19 @@ object SlovakTextNormalizer {
         return "${ORD_NOM.getValue(tens * 10)[gender]} ${ORD_NOM.getValue(unit)[gender]}"
     }
 
-    private fun ordinals(text: String): String = SK_ORDINAL_RE.sub(text) { m ->
-        val value = m.group(1).toInt()
-        val word = m.group(2)
-        if (value !in 1..31 || !word[0].isLowerCase()) return@sub m.group()
+    private fun ordinals(text: String): String = SK_ORDINAL_RE.replace(text) { m ->
+        val value = m.groupValues[1].toInt()
+        val word = m.groupValues[2]
+        if (value !in 1..31 || !word[0].isLowerCase()) return@replace m.value
 
         // 1. month name: always genitive; matched without diacritics
-        val month = MONTHS_BY_PLAIN[stripAccents(word)]
-        if (month != null) return@sub "${dayOrdinal(value)} $month"
+        val month = MONTHS_BY_PLAIN[LanguageDetector.stripDiacritics(word.lowercase())]
+        if (month != null) return@replace "${dayOrdinal(value)} $month"
 
         // 2. nominative noun with no governing preposition
         val bm = WORD_BEFORE_RE.matcher(text)
-        bm.region(0, m.start())
-        if (bm.find() && bm.group(1).lowercase() in PREPOSITIONS) return@sub m.group()
+        bm.region(0, m.range.first)
+        if (bm.find() && bm.group(1)!!.lowercase() in PREPOSITIONS) return@replace m.value
         val last = word[word.length - 1].lowercaseChar()
         val gender: Int? = when {
             last == 'a' -> nounAGender(word)
@@ -309,34 +269,33 @@ object SlovakTextNormalizer {
             last in VOWELS -> null
             else -> 0
         }
-        if (gender == null) return@sub m.group()
+        if (gender == null) return@replace m.value
         val said = ordinalNom(value, gender)
-        if (said != null) "$said $word" else m.group()
+        if (said != null) "$said $word" else m.value
     }
 
-    private fun times(text: String): String = TIME_RE.sub(text) { m ->
-        val hour = m.group(1)
-        val minute = m.group(2)
-        val second: String? = m.group(3)
-        if (hour.toInt() > 23 || minute.toInt() > 59) return@sub m.group()
+    private fun times(text: String): String = TIME_RE.replace(text) { m ->
+        val hour = m.groupValues[1]
+        val minute = m.groupValues[2]
+        val second = m.groupValues[3]
+        if (hour.toInt() > 23 || minute.toInt() > 59) return@replace m.value
         var out = "$hour $minute"
-        if (second != null) out += " $second"
+        if (second.isNotEmpty()) out += " $second"
         out
     }
 
     private fun thousands(text: String): String {
-        val t = THOUSANDS_SPACE_RE.sub(text) { stripGroups(it) }
-        return THOUSANDS_DOT_RE.sub(t) { stripGroups(it) }
+        val t = THOUSANDS_SPACE_RE.replace(text) { stripGroups(it) }
+        return THOUSANDS_DOT_RE.replace(t) { stripGroups(it) }
     }
 
     private fun money(amount: String, code: String): String {
-        val cm = CENTS_RE.matcher(amount)
-        val cents = cm.matches()
-        val stem = if (cents) cm.group(1) else amount
+        val cm = CENTS_RE.matchEntire(amount)
+        val stem = cm?.groupValues?.get(1) ?: amount
         val word = skForm(stem, SK_CURRENCY.getValue(code))
         val gender = CURRENCY_GENDER.getValue(code)
-        return if (cents) {
-            "${spellInt(stem, gender)} $word ${spellInt(cm.group(2), 'm')}"
+        return if (cm != null) {
+            "${spellInt(stem, gender)} $word ${spellInt(cm.groupValues[2], 'm')}"
         } else {
             "${spellAmount(amount, gender)} $word"
         }
@@ -344,42 +303,42 @@ object SlovakTextNormalizer {
 
     private fun currency(text0: String): String {
         var text = text0
-        text = SYMBOL_BEFORE_RE.sub(text) { m -> money(m.group(2), SYMBOL_TO_CODE.getValue(m.group(1))) }
-        text = SYMBOL_AFTER_RE.sub(text) { m -> money(m.group(1), SYMBOL_TO_CODE.getValue(m.group(2))) }
-        text = KC_AFTER_RE.sub(text) { m -> money(m.group(1), "CZK") }
-        text = CODE_AFTER_RE.sub(text) { m -> money(m.group(1), m.group(2)) }
-        return CODE_BEFORE_RE.sub(text) { m -> money(m.group(2), m.group(1)) }
+        text = SYMBOL_BEFORE_RE.replace(text) { m -> money(m.groupValues[2], SYMBOL_TO_CODE.getValue(m.groupValues[1])) }
+        text = SYMBOL_AFTER_RE.replace(text) { m -> money(m.groupValues[1], SYMBOL_TO_CODE.getValue(m.groupValues[2])) }
+        text = KC_AFTER_RE.replace(text) { m -> money(m.groupValues[1], "CZK") }
+        text = CODE_AFTER_RE.replace(text) { m -> money(m.groupValues[1], m.groupValues[2]) }
+        return CODE_BEFORE_RE.replace(text) { m -> money(m.groupValues[2], m.groupValues[1]) }
     }
 
-    private fun percent(text: String): String = PERCENT_RE.sub(text) { m ->
-        val amount = m.group(1)
+    private fun percent(text: String): String = PERCENT_RE.replace(text) { m ->
+        val amount = m.groupValues[1]
         "${spellAmount(amount, 'n')} ${skForm(amount, SK_PERCENT)}"
     }
 
     private fun magnitude(text0: String): String {
-        val text = MAGNITUDE_M_RE.sub(text0) { m ->
-            val amount = m.group(1)
+        val text = MAGNITUDE_M_RE.replace(text0) { m ->
+            val amount = m.groupValues[1]
             "${spellAmount(amount, 'm')} ${skForm(amount, SK_MAGNITUDE.getValue("mil"))}"
         }
         return magnitudeDotted(text)
     }
 
-    private fun magnitudeDotted(text: String): String = MAGNITUDE_RE.sub(text) { m ->
-        val amount = m.group(1)
-        val key = m.group(2).lowercase()
+    private fun magnitudeDotted(text: String): String = MAGNITUDE_RE.replace(text) { m ->
+        val amount = m.groupValues[1]
+        val key = m.groupValues[2].lowercase()
         val word = skForm(amount, SK_MAGNITUDE.getValue(key))
         "${spellAmount(amount, MAGNITUDE_GENDER.getValue(key))} $word"
     }
 
-    private fun decimals(text: String): String = SK_DECIMAL_RE.sub(text) { m ->
-        val whole = m.group(1)
-        val frac = m.group(2)
+    private fun decimals(text: String): String = SK_DECIMAL_RE.replace(text) { m ->
+        val whole = m.groupValues[1]
+        val frac = m.groupValues[2]
         val joiner = skForm(whole, arrayOf("celá", "celé", "celých", "celej"))
         "${spellInt(whole, 'f')} $joiner ${spellFraction(frac)}"
     }
 
-    private fun abbreviations(text: String): String = SK_ABBREV_RE.sub(text) { m ->
-        val hit = m.group(1)
+    private fun abbreviations(text: String): String = SK_ABBREV_RE.replace(text) { m ->
+        val hit = m.groupValues[1]
         var out = SK_ABBREV.getValue(hit.lowercase())
         if (hit[0].isUpperCase()) out = out[0].uppercaseChar() + out.substring(1)
         out
@@ -392,27 +351,17 @@ object SlovakTextNormalizer {
         return nxt < text.length && (text[nxt].isDigit() || text[nxt].isLowerCase())
     }
 
-    private fun bareNumbers(text: String): String {
-        val m = DIGITS_RE.matcher(text)
-        val out = StringBuilder(text.length + 16)
-        var last = 0
-        while (m.find()) {
-            val i = m.start()
-            val j = m.end()
-            val before = if (i > 0) text[i - 1] else null
-            val after = if (j < text.length) text[j] else null
-            val glued =
-                (before != null && (before.isLetterOrDigit() || before == '_')) ||
-                    (before != null && before in JOINERS && i >= 2 && text[i - 2].isDigit()) ||
-                    (after != null && (after.isLetterOrDigit() || after == '_')) ||
-                    (after != null && after in JOINERS && j + 1 < text.length && text[j + 1].isDigit())
-            if (glued || isOrdinal(text, j)) continue
-            out.append(text, last, i)
-            out.append(spellInt(m.group()))
-            last = j
-        }
-        out.append(text, last, text.length)
-        return out.toString()
+    private fun bareNumbers(text: String): String = DIGITS_RE.replace(text) { m ->
+        val i = m.range.first
+        val j = m.range.last + 1
+        val before = if (i > 0) text[i - 1] else null
+        val after = if (j < text.length) text[j] else null
+        val glued =
+            (before != null && (before.isLetterOrDigit() || before == '_')) ||
+                (before != null && before in JOINERS && i >= 2 && text[i - 2].isDigit()) ||
+                (after != null && (after.isLetterOrDigit() || after == '_')) ||
+                (after != null && after in JOINERS && j + 1 < text.length && text[j + 1].isDigit())
+        if (glued || isOrdinal(text, j)) m.value else spellInt(m.value)
     }
 
     // ------------------------------------------------------------------
@@ -431,6 +380,6 @@ object SlovakTextNormalizer {
         t = decimals(t)         // h
         t = abbreviations(t)    // i
         t = bareNumbers(t)      // j
-        return SPACE_RUN_RE.sub(t) { " " } // k
+        return SPACE_RUN_RE.replace(t, " ") // k
     }
 }

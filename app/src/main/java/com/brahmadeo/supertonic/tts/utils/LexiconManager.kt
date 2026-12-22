@@ -42,19 +42,12 @@ object LexiconManager {
     private var cachedRules: List<LexiconItem> = emptyList()
     @Volatile private var isLoaded = false
     @Volatile private var loadFailed = false
-    @Volatile private var rulesVersion = 0
-    private val compiledCache = HashMap<Pair<Int, String>, CompiledLexicon>()
+    private val compiledCache = HashMap<String, CompiledLexicon>() // by base language
 
     internal fun baseLang(lang: String): String =
         lang.trim().lowercase(Locale.ROOT).substringBefore('-').substringBefore('_')
 
     private fun nfc(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFC)
-
-    @Synchronized
-    private fun invalidate() {
-        rulesVersion++
-        compiledCache.clear()
-    }
 
     internal fun itemFromJson(obj: JSONObject, term: String, replacement: String) = LexiconItem(
         id = obj.optString("id", java.util.UUID.randomUUID().toString()),
@@ -70,9 +63,12 @@ object LexiconManager {
     internal fun parseRulesJson(jsonString: String): List<LexiconItem> {
         val items = mutableListOf<LexiconItem>()
         val jsonArray = JSONArray(jsonString)
+        val ids = HashSet<String>()
         for (i in 0 until jsonArray.length()) {
             val obj = jsonArray.getJSONObject(i)
-            items.add(itemFromJson(obj, obj.getString("term"), obj.getString("replacement")))
+            val item = itemFromJson(obj, obj.getString("term"), obj.getString("replacement"))
+            // The lexicon list is keyed by id, and earlier imports could store one id twice.
+            items.add(if (ids.add(item.id)) item else item.copy(id = java.util.UUID.randomUUID().toString()))
         }
         return items
     }
@@ -109,7 +105,7 @@ object LexiconManager {
             }
         }
         cachedRules = items
-        invalidate()
+        compiledCache.clear()
         isLoaded = true
         return items
     }
@@ -144,17 +140,17 @@ object LexiconManager {
         }
         cachedRules = items.toList()
         isLoaded = true
-        invalidate()
+        compiledCache.clear()
         return true
     }
 
     fun apply(text: String, lang: String = ""): String {
         // Consumers must ensure load(context) is called at app start.
-        val rules = cachedRules
-        if (rules.isEmpty()) return text
         val base = baseLang(lang)
+        // Rules and cache are read under one lock, so a concurrent save() cannot cache stale rules.
         val compiled = synchronized(this) {
-            compiledCache.getOrPut(rulesVersion to base) { compile(rules, base) }
+            if (cachedRules.isEmpty()) return text
+            compiledCache.getOrPut(base) { compile(cachedRules, base) }
         }
         return applyCompiled(compiled, text)
     }
@@ -242,12 +238,6 @@ object LexiconManager {
         return text
     }
 
-    // Force reload (useful when returning from LexiconActivity)
-    fun reload(context: Context) {
-        isLoaded = false
-        load(context)
-    }
-
     fun parseImportJson(jsonString: String): LexiconImportResult {
         val items = mutableListOf<LexiconItem>()
         var skippedCount = 0
@@ -273,11 +263,41 @@ object LexiconManager {
             }
 
             if (!term.isNullOrBlank() && !replacement.isNullOrBlank()) {
-                items.add(itemFromJson(obj, term.trim(), replacement.trim()))
+                // A fresh id: the file's id may belong to a rule that was renamed since the export.
+                items.add(itemFromJson(obj, term.trim(), replacement.trim()).copy(id = java.util.UUID.randomUUID().toString()))
             } else {
                 skippedCount++
             }
         }
         return LexiconImportResult(items, skippedCount)
+    }
+
+    /**
+     * Adds [imported] rules to [current]; a rule with the same term and language is updated in place
+     * and keeps its id. Returns the new list and the (added, updated) counts.
+     */
+    fun mergeImport(current: List<LexiconItem>, imported: List<LexiconItem>): Pair<List<LexiconItem>, Pair<Int, Int>> {
+        val items = current.toMutableList()
+        var added = 0
+        var updated = 0
+        for (rule in imported) {
+            val i = items.indexOfFirst { it.term == rule.term && it.lang == rule.lang }
+            if (i == -1) {
+                items.add(rule)
+                added++
+                continue
+            }
+            val merged = items[i].copy(
+                replacement = rule.replacement,
+                ignoreCase = rule.ignoreCase,
+                isRegex = rule.isRegex,
+                enabled = rule.enabled
+            )
+            if (merged != items[i]) {
+                items[i] = merged
+                updated++
+            }
+        }
+        return items to (added to updated)
     }
 }

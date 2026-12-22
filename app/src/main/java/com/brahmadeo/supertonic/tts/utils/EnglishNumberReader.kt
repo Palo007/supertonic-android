@@ -147,6 +147,26 @@ object EnglishNumberReader {
         "September", "October", "November", "December"
     )
     private val TENS = arrayOf("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+    private val ONES = arrayOf(
+        "", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+        "eighteen", "nineteen"
+    )
+
+    /** [n] >= 0 as words. */
+    private fun cardinal(n: Long): String {
+        fun split(unit: Long, name: String) =
+            cardinal(n / unit) + " " + name + (if (n % unit != 0L) " " + cardinal(n % unit) else "")
+        return when {
+            n == 0L -> "zero"
+            n < 20 -> ONES[n.toInt()]
+            n < 100 -> TENS[n.toInt() / 10] + (if (n % 10 != 0L) " " + ONES[(n % 10).toInt()] else "")
+            n < 1_000 -> split(100, "hundred")
+            n < 1_000_000 -> split(1_000, "thousand")
+            n < 1_000_000_000 -> split(1_000_000, "million")
+            else -> split(1_000_000_000, "billion")
+        }
+    }
 
     // ---------------------------------------------------------------- patterns
 
@@ -237,7 +257,7 @@ object EnglishNumberReader {
         val lo = y % 100
         if (lo % 10 != 0) return null
         val hi = y / 100
-        val hiW = NumberUtils.convert(hi.toLong())
+        val hiW = cardinal(hi.toLong())
         return when {
             lo == 0 -> if (hi == 20) "two thousands" else "$hiW hundreds"
             else -> "$hiW " + tensPlural(lo)
@@ -257,7 +277,7 @@ object EnglishNumberReader {
         val suffix = m.groupValues[4]
         val s = if (sRaw.isEmpty()) -1 else sRaw.toInt()
         if (h > 23 || mi > 59 || s > 59) return null
-        val hw = NumberUtils.convert(h.toLong())
+        val hw = cardinal(h.toLong())
         val sb = StringBuilder()
         if (mi == 0 && s < 0) {
             if (suffix.isNotEmpty()) sb.append(hw)
@@ -266,8 +286,8 @@ object EnglishNumberReader {
         } else {
             sb.append(hw).append(' ')
             if (mi < 10) sb.append("oh ")
-            sb.append(NumberUtils.convert(mi.toLong()))
-            if (s >= 0) sb.append(" and ").append(NumberUtils.convert(s.toLong())).append(if (s == 1) " second" else " seconds")
+            sb.append(cardinal(mi.toLong()))
+            if (s >= 0) sb.append(" and ").append(cardinal(s.toLong())).append(if (s == 1) " second" else " seconds")
         }
         if (suffix.isNotEmpty()) sb.append(' ').append(ampm(suffix))
         return sb.toString()
@@ -294,10 +314,10 @@ object EnglishNumberReader {
     private fun partWords(s: String): String {
         if (s.length > 1 && s[0] == '0') return digits(s)
         if (s.length > 18) return digits(s)
-        return NumberUtils.convert(s.toLong())
+        return cardinal(s.toLong())
     }
 
-    private fun word(d: Int): String = NumberUtils.convert(d.toLong())
+    private fun word(d: Int): String = cardinal(d.toLong())
 
     private fun digits(s: String): String = s.map { if (it in '0'..'9') word(it - '0') else it.toString() }.joinToString(" ")
 
@@ -307,23 +327,23 @@ object EnglishNumberReader {
         if (s.length > 12) return digits(s)
         val n = s.toLong()
         if (s.length == 4 && isYear(n)) return yearWords(n.toInt())
-        return NumberUtils.convert(n)
+        return cardinal(n)
     }
 
     private fun isYear(n: Long) = n in 1500..1999 || n in 2000..2099
 
     private fun yearWords(y: Int): String {
-        if (y in 2000..2009) return if (y == 2000) "two thousand" else "two thousand " + NumberUtils.convert((y - 2000).toLong())
+        if (y in 2000..2009) return if (y == 2000) "two thousand" else "two thousand " + cardinal((y - 2000).toLong())
         if (y in 1000..9999 && (y in 1500..1999 || y in 2010..2099)) {
-            val hi = NumberUtils.convert((y / 100).toLong())
+            val hi = cardinal((y / 100).toLong())
             val lo = y % 100
             return when {
                 lo == 0 -> "$hi hundred"
-                lo < 10 -> "$hi oh " + NumberUtils.convert(lo.toLong())
-                else -> "$hi " + NumberUtils.convert(lo.toLong())
+                lo < 10 -> "$hi oh " + cardinal(lo.toLong())
+                else -> "$hi " + cardinal(lo.toLong())
             }
         }
-        return NumberUtils.convert(y.toLong())
+        return cardinal(y.toLong())
     }
 
     private fun hyphenated(tok: String): String {
@@ -343,7 +363,7 @@ object EnglishNumberReader {
             // "5000-10000" (the currency step has already dropped the commas of 5,000-10,000):
             // an ascending pair of ordinary amounts is a range, not a code.
             if (noZero && a.length <= 9 && b.length <= 9 && b.toLong() > a.toLong()) {
-                return NumberUtils.convert(a.toLong()) + " to " + NumberUtils.convert(b.toLong())
+                return cardinal(a.toLong()) + " to " + cardinal(b.toLong())
             }
             if (a.length == 4 && isYear(a.toLong()) && b.length == 2 && noZero && b.toInt() > a.toInt() % 100) {
                 return yearWords(a.toInt()) + " to " + partWords(b)
@@ -353,14 +373,14 @@ object EnglishNumberReader {
     }
 
     private fun slashNum(s: String): String =
-        if (s.length == 2 && s[0] == '0') NumberUtils.convert(s.toLong()) else partWords(s)
+        if (s.length == 2 && s[0] == '0') cardinal(s.toLong()) else partWords(s)
 
     private fun slashPair(a: String, b: String): String {
         if (a.length <= 2 && b.length == 1 && a[0] != '0') {
             val n = a.toInt()
             val d = b.toInt()
             if (d in 2..4 && n < d) {
-                val num = NumberUtils.convert(n.toLong())
+                val num = cardinal(n.toLong())
                 val den = when (d) { 2 -> "half"; 3 -> "third"; else -> "quarter" }
                 return num + " " + (if (n == 1) den else if (d == 2) "halves" else den + "s")
             }
@@ -369,7 +389,7 @@ object EnglishNumberReader {
     }
 
     private fun plainRange(s: String): String =
-        if (s.length == 4 && isYear(s.toLong())) yearWords(s.toInt()) else NumberUtils.convert(s.toLong())
+        if (s.length == 4 && isYear(s.toLong())) yearWords(s.toInt()) else cardinal(s.toLong())
 
     private val ONES_ORD = mapOf(
         "one" to "first", "two" to "second", "three" to "third", "five" to "fifth",
@@ -377,7 +397,7 @@ object EnglishNumberReader {
     )
 
     private fun ordWords(n: Long): String {
-        val w = NumberUtils.convert(n)
+        val w = cardinal(n)
         val i = w.lastIndexOf(' ')
         val head = if (i >= 0) w.substring(0, i + 1) else ""
         val last = w.substring(i + 1)

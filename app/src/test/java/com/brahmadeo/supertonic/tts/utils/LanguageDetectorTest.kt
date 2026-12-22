@@ -56,11 +56,6 @@ class LanguageDetectorTest {
 
     @Test fun singleLoanwordStaysEnglish() = assertEquals("en", d("The café in Zurich is very good"))
 
-    @Test fun noDuplicateStopwords() {
-        assertEquals(LanguageDetector.SK_STOPWORD_LIST.size, LanguageDetector.SK_STOPWORDS.size)
-        assertEquals(LanguageDetector.EN_STOPWORD_LIST.size, LanguageDetector.EN_STOPWORDS.size)
-    }
-
     @Test fun stopwordsTrimmedAndAscii() {
         for (w in LanguageDetector.SK_STOPWORDS + LanguageDetector.EN_STOPWORDS) {
             assertEquals("whitespace-padded entry: '$w'", w.trim(), w)
@@ -98,29 +93,4 @@ class LanguageDetectorTest {
     }
 
     @Test fun runsEmptyInEmptyOut() = assertEquals(emptyList<String>(), LanguageDetector.runs(emptyList()))
-
-    @Test fun dominantPicksMostCharacters() =
-        assertEquals(
-            "sk",
-            LanguageDetector.dominant(listOf("hi", "a much longer stretch of text than the other one"), listOf("en", "sk")),
-        )
-
-    @Test fun dominantTieGoesToEnglish() =
-        assertEquals("en", LanguageDetector.dominant(listOf("aaaa", "bbbb"), listOf("sk", "en")))
-
-    @Test fun splitSpansRoundTrip() {
-        val texts = listOf(
-            "", "Hello world", "No punctuation here at all", "A. B! C? D\nE", "Trailing whitespace   ",
-            "Ends on a sentence.\n", "\n\n\n", "   ", "Atď. takto to je. Druhá veta tu.",
-            "Line one\nLine two\n\nParagraph two", "...!!!???", "No trailing dot at all here",
-        )
-        for (t in texts) assertEquals(t, LanguageDetector.splitSpans(t).joinToString(""))
-    }
-
-    @Test fun splitSpansEmptyGivesEmptyList() = assertEquals(emptyList<String>(), LanguageDetector.splitSpans(""))
-
-    @Test fun splitSpansAtSentenceAndLineBoundaries() {
-        val spans = LanguageDetector.splitSpans("First sentence. Second sentence.\nThird line.")
-        assertEquals(listOf("First sentence. ", "Second sentence.\n", "Third line."), spans)
-    }
 }

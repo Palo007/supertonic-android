@@ -6,90 +6,33 @@ import com.brahmadeo.supertonic.tts.utils.sk.SlovakPronunciation
 import com.brahmadeo.supertonic.tts.utils.sk.SlovakTextNormalizer
 
 /**
- * Enhanced TextNormalizer with comprehensive rule set
- * Handles currencies, numbers, abbreviations, and more for natural TTS
+ * Turns text into what the model should read: Slovak has its own chain, English gets currencies,
+ * numbers and abbreviations expanded, other languages only the clean-up and the user's Lexicon.
  */
 class TextNormalizer {
     companion object {
         private val NAME_PREFIX_REGEX = Regex("\\b(Mc|Mac|Fitz)([A-Z])")
         
-        // Hoisted patterns from normalize() and normalizeHindi()
+        // Hoisted patterns from normalize()
         private val SMUSHED_SENTENCE_PATTERN = Pattern.compile("([a-z])\\.([A-Z])")
         private val SMUSHED_WORD_PATTERN_1 = Pattern.compile("([a-z])([A-Z])")
         private val SMUSHED_WORD_PATTERN_2 = Pattern.compile("([A-Z])([A-Z][a-z])")
-        private val NUMBER_PATTERN = Pattern.compile("\\b(\\d+(?:\\.\\d+)?)\\b")
-        
-        // Hindi specific patterns
-        private val COMMA_PATTERN = Pattern.compile("(?<=\\d),(?=\\d)")
-        private val RANGE_PATTERN = Pattern.compile("\\b(\\d+)\\s*[-–—]\\s*(\\d+)\\b")
-        private val CURRENCY_PATTERN = Pattern.compile("(?:\\bINR|₹)\\s*(\\d+(?:\\.\\d+)?)\\b")
-        private val PERCENT_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*%")
-
-        // Bulgarian & German specific patterns
-        private val THOUSANDS_DOT_PATTERN = Pattern.compile("(?<=\\d)\\.(?=\\d{3}(?:\\D|$))")
-        private val DECIMAL_COMMA_PATTERN = Pattern.compile("(?<=\\d),(?=\\d)")
-
         private val NEGATIVE_SIGN_PATTERN = Pattern.compile("(?<=\\s|^|\\()[-–—−](?=\\d)")
 
-        data class Rule(val pattern: Pattern, val replacement: (java.util.regex.Matcher) -> String)
-        private val rules: List<Rule> = initializeRules()
-
-    private fun initializeRules(): List<Rule> {
-        val rulesList = mutableListOf<Rule>()
-        
-        fun addStr(regex: String, replacement: String) {
-            rulesList.add(Rule(Pattern.compile(regex, Pattern.CASE_INSENSITIVE)) { replacement })
-        }
-        
-        fun addLambda(regex: String, replacement: (java.util.regex.Matcher) -> String) {
-            rulesList.add(Rule(Pattern.compile(regex, Pattern.CASE_INSENSITIVE), replacement))
-        }
-
-        // QUOTE PUNCTUATION SPACING (Model Stability)
         // Adds space between double quote and punctuation (".) -> (" .) to prevent audio glitches
-        addLambda("([\"”])([.!?])") { m ->
-            "${m.group(1)} ${m.group(2)}"
-        }
-
-        // PARENTHESES SPACING (Audio Fix)
+        private val QUOTE_PUNCT_REGEX = Regex("([\"”])([.!?])")
         // Adds space inside parentheses to fix tokenization artifacts
-        addLambda("\\(([^)]+)\\)") { m ->
-            "( ${m.group(1)} )"
-        }
-
-        // EM DASH NORMALIZATION (Priority: High)
-        // Replace em dashes with comma to prevent hard pauses/sentence splitting
-        addStr("\\s*[—]\\s*", ", ")
-
-        // Numbers, units, magnitudes, dates, times, versions, ranges, ordinals and years are
-        // read by EnglishNumberReader, which classifies the whole token first (case-sensitive:
-        // 5M is million, 5 m is meters). It runs before these rules, in normalize().
-
-        // TITLES
-        addLambda("\\b(Prof|Dr|Mr|Mrs|Ms)\\.\\s+") { m ->
-            when (m.group(1)) {
-                "Prof" -> "Professor "
-                "Dr" -> "Doctor "
-                "Mr" -> "Mister "
-                "Mrs" -> "Missus "
-                "Ms" -> "Miss "
-                null -> m.group(0) ?: ""
-                else -> m.group(0) ?: ""
-            }
-        }
-
-        // ABBREVIATIONS
-        addLambda("\\b(approx|vs|etc)\\.\\b") { m ->
-            when (m.group(1)?.lowercase()) {
-                "approx" -> "approximately"
-                "vs" -> "versus"
-                "etc" -> "et cetera"
-                else -> m.group(0) ?: ""
-            }
-        }
-
-        return rulesList
-    }
+        private val PARENTHESES_REGEX = Regex("\\(([^)]+)\\)")
+        // Em dashes become commas to prevent hard pauses/sentence splitting
+        private val EM_DASH_REGEX = Regex("\\s*—\\s*")
+        private val TITLE_REGEX = Regex("\\b(Prof|Dr|Mr|Mrs|Ms)\\.\\s+")
+        private val TITLES = mapOf(
+            "Prof" to "Professor ", "Dr" to "Doctor ", "Mr" to "Mister ", "Mrs" to "Missus ", "Ms" to "Miss "
+        )
+        // Pattern.toRegex(): Regex(p, IGNORE_CASE) would also turn on UNICODE_CASE.
+        private val ABBREVIATION_REGEX =
+            Pattern.compile("\\b(approx|vs|etc)\\.\\b", Pattern.CASE_INSENSITIVE).toRegex()
+        private val ABBREVIATIONS = mapOf("approx" to "approximately", "vs" to "versus", "etc" to "et cetera")
 
         private val currencyNormalizer = CurrencyNormalizer()
 
@@ -144,7 +87,7 @@ class TextNormalizer {
     ): String {
         val lowerLang = lang.lowercase()
         
-        val baseLang = lowerLang.substringBefore('-').substringBefore('_')
+        val baseLang = LexiconManager.baseLang(lang)
 
         // Remove soft hyphens (\u00AD) globally, then drop web/chat noise (URLs, markdown, citations)
         val noSoftHyphens = text.replace("\u00AD", "")
@@ -156,7 +99,7 @@ class TextNormalizer {
             return normalizeSlovak(preprocessed)
         }
 
-        val cleanText = CapsNormalizer.normalize(preprocessed, baseLang)
+        val cleanText = CapsNormalizer.normalize(preprocessed)
 
         // 1. Lexicon applies to all languages except Korean
         val processedText = if (lowerLang != "ko") {
@@ -165,16 +108,9 @@ class TextNormalizer {
             cleanText
         }
 
-        if (lowerLang.startsWith("hi")) {
-            return normalizeHindi(processedText)
-        }
-
-        if (lowerLang.startsWith("bg")) {
-            return normalizeBulgarian(processedText)
-        }
-
-        if (lowerLang.startsWith("de")) {
-            return normalizeGerman(processedText)
+        // The model gets Latin digits for Devanagari ones.
+        if (baseLang == "hi") {
+            return processedText.map { if (it in '०'..'९') '0' + (it - '०') else it }.joinToString("")
         }
 
         // 2. Determine if we should apply English-style normalization rules
@@ -214,19 +150,11 @@ class TextNormalizer {
         fixedText = SMUSHED_WORD_PATTERN_2.matcher(fixedText).replaceAll("$1 $2")
 
         // Step 4: Other rules (quotes, parentheses, dashes, titles, abbreviations)
-        var normalized = fixedText
-        for (rule in rules) {
-            val matcher = rule.pattern.matcher(normalized)
-            val sb = StringBuffer()
-            while (matcher.find()) {
-                val replacement = rule.replacement(matcher).replace("\\", "\\\\").replace("$", "\\$")
-                matcher.appendReplacement(sb, replacement)
-            }
-            matcher.appendTail(sb)
-            normalized = sb.toString()
-        }
-
-        return normalized
+        fixedText = QUOTE_PUNCT_REGEX.replace(fixedText, "$1 $2")
+        fixedText = PARENTHESES_REGEX.replace(fixedText, "( $1 )")
+        fixedText = EM_DASH_REGEX.replace(fixedText, ", ")
+        fixedText = TITLE_REGEX.replace(fixedText) { TITLES[it.groupValues[1]] ?: it.value }
+        return ABBREVIATION_REGEX.replace(fixedText) { ABBREVIATIONS[it.groupValues[1].lowercase()] ?: it.value }
     }
 
     fun splitIntoSentences(text: String, lang: String = "en"): List<String> =
@@ -275,9 +203,8 @@ class TextNormalizer {
      * user rewrote no longer matches its keys, so the user's spelling wins).
      */
     private fun normalizeSlovak(text: String): String {
-        var t = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC)
-        t = SlovakTextNormalizer.normalize(t)
-        t = CapsNormalizer.normalize(t, "sk")
+        var t = SlovakTextNormalizer.normalize(text) // also does the NFC step
+        t = CapsNormalizer.normalize(t)
         t = LexiconManager.apply(t, "sk")
         return SlovakPronunciation.apply(t)
     }
@@ -297,227 +224,5 @@ class TextNormalizer {
         return SpeechPlanner.spans(sentence, sentenceLang, autoDetect, isSupported)
             .map { SpeechSpan(normalize(it.text, it.lang, isAdvancedEnabled, alreadyClean = true), it.lang) }
             .filter { span -> span.text.any { it.isLetterOrDigit() } }
-    }
-
-    private fun normalizeHindi(text: String): String {
-        // 0. Clean up negative signs
-        var normalized = NEGATIVE_SIGN_PATTERN.matcher(text).replaceAll("माइनस ")
-
-        // 1. Convert Devanagari digits (०-९) to Latin digits (0-9)
-        normalized = convertDevanagariDigits(normalized)
-
-        // 2. Clean up commas in numbers (e.g. "1,50,000" -> "150000")
-        normalized = COMMA_PATTERN.matcher(normalized).replaceAll("")
-
-        // 3. Hindi Range Normalization (e.g., "10-15" -> "10 से 15")
-        val rangeMatcher = RANGE_PATTERN.matcher(normalized)
-        val rangeSb = StringBuffer()
-        while (rangeMatcher.find()) {
-            val replacement = "${rangeMatcher.group(1)} से ${rangeMatcher.group(2)}"
-            rangeMatcher.appendReplacement(rangeSb, replacement)
-        }
-        rangeMatcher.appendTail(rangeSb)
-        normalized = rangeSb.toString()
-
-        // 4. Currency symbols (e.g. "₹500" or "INR 500" -> "500 रुपये")
-        val currencyMatcher = CURRENCY_PATTERN.matcher(normalized)
-        val currencySb = StringBuffer()
-        while (currencyMatcher.find()) {
-            val amount = currencyMatcher.group(1) ?: ""
-            val replacement = "$amount रुपये"
-            currencyMatcher.appendReplacement(currencySb, replacement)
-        }
-        currencyMatcher.appendTail(currencySb)
-        normalized = currencySb.toString()
-
-        // 5. Percentages (e.g. "5%" -> "5 प्रतिशत")
-        val percentMatcher = PERCENT_PATTERN.matcher(normalized)
-        val percentSb = StringBuffer()
-        while (percentMatcher.find()) {
-            val amount = percentMatcher.group(1) ?: ""
-            val replacement = "$amount प्रतिशत"
-            percentMatcher.appendReplacement(percentSb, replacement)
-        }
-        percentMatcher.appendTail(percentSb)
-        normalized = percentSb.toString()
-
-        // 6. Convert remaining numbers to words (CRITICAL for C++ Engine)
-        val numberMatcher = NUMBER_PATTERN.matcher(normalized)
-        val sb = StringBuffer()
-        while (numberMatcher.find()) {
-            val numStr = numberMatcher.group(1) ?: ""
-            try {
-                val replacement = if (numStr.contains(".")) {
-                    NumberUtils.convertHindiDouble(numStr.toDouble())
-                } else {
-                    NumberUtils.convertHindi(numStr.toLong())
-                }
-                numberMatcher.appendReplacement(sb, replacement)
-            } catch (_: Exception) {
-                numberMatcher.appendReplacement(sb, numStr)
-            }
-        }
-        numberMatcher.appendTail(sb)
-        normalized = sb.toString()
-
-        return normalized
-    }
-
-    private fun convertDevanagariDigits(text: String): String {
-        val sb = StringBuilder()
-        for (char in text) {
-            val replaced = when (char) {
-                '०' -> '0'
-                '१' -> '1'
-                '२' -> '2'
-                '३' -> '3'
-                '४' -> '4'
-                '५' -> '5'
-                '६' -> '6'
-                '७' -> '7'
-                '८' -> '8'
-                '९' -> '9'
-                else -> char
-            }
-            sb.append(replaced)
-        }
-        return sb.toString()
-    }
-
-    private fun normalizeBulgarian(text: String): String {
-        // 0. Clean up negative signs
-        var normalized = NEGATIVE_SIGN_PATTERN.matcher(text).replaceAll("минус ")
-
-        // 1. Clean up thousands dot separators
-        normalized = THOUSANDS_DOT_PATTERN.matcher(normalized).replaceAll("")
-
-        // 2. Clean up decimal commas
-        normalized = DECIMAL_COMMA_PATTERN.matcher(normalized).replaceAll(".")
-
-        // 3. Range normalization: "10-15" -> "10 до 15"
-        val rangeMatcher = RANGE_PATTERN.matcher(normalized)
-        val rangeSb = StringBuffer()
-        while (rangeMatcher.find()) {
-            val replacement = "${rangeMatcher.group(1)} до ${rangeMatcher.group(2)}"
-            rangeMatcher.appendReplacement(rangeSb, replacement)
-        }
-        rangeMatcher.appendTail(rangeSb)
-        normalized = rangeSb.toString()
-
-        // 4. Percentages: "5%" -> "5 процента", "21%" -> "21 процент"
-        val percentMatcher = PERCENT_PATTERN.matcher(normalized)
-        val percentSb = StringBuffer()
-        while (percentMatcher.find()) {
-            val amountStr = percentMatcher.group(1) ?: ""
-            val amount = amountStr.toDoubleOrNull() ?: 0.0
-            val amountLong = amount.toLong()
-            val isInt = amount == amountLong.toDouble()
-            val suffix = if (isInt && amountLong % 10L == 1L && amountLong % 100L != 11L) {
-                "процент"
-            } else {
-                "процента"
-            }
-            val word = if (isInt) {
-                NumberUtils.convertBulgarian(amountLong)
-            } else {
-                NumberUtils.convertBulgarianDouble(amount)
-            }
-            val adjustedWord = if (suffix == "процент") {
-                if (word == "едно") "един"
-                else if (word.endsWith(" едно")) word.substring(0, word.length - 4) + "един"
-                else word
-            } else {
-                if (word == "две") "два"
-                else if (word.endsWith(" две")) word.substring(0, word.length - 3) + "два"
-                else word
-            }
-            val replacement = "$adjustedWord $suffix"
-            percentMatcher.appendReplacement(percentSb, replacement)
-        }
-        percentMatcher.appendTail(percentSb)
-        normalized = percentSb.toString()
-
-        // 5. Convert remaining numbers to words
-        val numberMatcher = NUMBER_PATTERN.matcher(normalized)
-        val sb = StringBuffer()
-        while (numberMatcher.find()) {
-            val numStr = numberMatcher.group(1) ?: ""
-            try {
-                val replacement = if (numStr.contains(".")) {
-                    NumberUtils.convertBulgarianDouble(numStr.toDouble())
-                } else {
-                    NumberUtils.convertBulgarian(numStr.toLong())
-                }
-                numberMatcher.appendReplacement(sb, replacement)
-            } catch (_: Exception) {
-                numberMatcher.appendReplacement(sb, numStr)
-            }
-        }
-        numberMatcher.appendTail(sb)
-        normalized = sb.toString()
-
-        return normalized
-    }
-
-    private fun normalizeGerman(text: String): String {
-        // 0. Clean up negative signs
-        var normalized = NEGATIVE_SIGN_PATTERN.matcher(text).replaceAll("minus ")
-
-        // 1. Clean up thousands dot separators
-        normalized = THOUSANDS_DOT_PATTERN.matcher(normalized).replaceAll("")
-
-        // 2. Clean up decimal commas
-        normalized = DECIMAL_COMMA_PATTERN.matcher(normalized).replaceAll(".")
-
-        // 3. Range normalization: "10-15" -> "10 bis 15"
-        val rangeMatcher = RANGE_PATTERN.matcher(normalized)
-        val rangeSb = StringBuffer()
-        while (rangeMatcher.find()) {
-            val replacement = "${rangeMatcher.group(1)} bis ${rangeMatcher.group(2)}"
-            rangeMatcher.appendReplacement(rangeSb, replacement)
-        }
-        rangeMatcher.appendTail(rangeSb)
-        normalized = rangeSb.toString()
-
-        // 4. Percentages: "5%" -> "5 Prozent"
-        val percentMatcher = PERCENT_PATTERN.matcher(normalized)
-        val percentSb = StringBuffer()
-        while (percentMatcher.find()) {
-            val amountStr = percentMatcher.group(1) ?: ""
-            val amount = amountStr.toDoubleOrNull() ?: 0.0
-            val amountLong = amount.toLong()
-            val isInt = amount == amountLong.toDouble()
-            val word = if (isInt) {
-                NumberUtils.convertGerman(amountLong)
-            } else {
-                NumberUtils.convertGermanDouble(amount)
-            }
-            val adjustedWord = if (word.endsWith("eins")) word.dropLast(1) else word
-            val replacement = "$adjustedWord Prozent"
-            percentMatcher.appendReplacement(percentSb, replacement)
-        }
-        percentMatcher.appendTail(percentSb)
-        normalized = percentSb.toString()
-
-        // 5. Convert remaining numbers to words
-        val numberMatcher = NUMBER_PATTERN.matcher(normalized)
-        val sb = StringBuffer()
-        while (numberMatcher.find()) {
-            val numStr = numberMatcher.group(1) ?: ""
-            try {
-                val replacement = if (numStr.contains(".")) {
-                    NumberUtils.convertGermanDouble(numStr.toDouble())
-                } else {
-                    NumberUtils.convertGerman(numStr.toLong())
-                }
-                numberMatcher.appendReplacement(sb, replacement)
-            } catch (_: Exception) {
-                numberMatcher.appendReplacement(sb, numStr)
-            }
-        }
-        numberMatcher.appendTail(sb)
-        normalized = sb.toString()
-
-        return normalized
     }
 }

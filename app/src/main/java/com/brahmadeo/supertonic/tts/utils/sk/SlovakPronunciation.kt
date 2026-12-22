@@ -1,5 +1,6 @@
 package com.brahmadeo.supertonic.tts.utils.sk
 
+import com.brahmadeo.supertonic.tts.utils.LanguageDetector
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.InputStream
@@ -126,20 +127,7 @@ object SlovakPronunciation {
     }
 
     /** lowercase, diacritics dropped (NFD, marks removed). Length-preserving for Slovak letters. */
-    private fun norm(s: String): String = stripDiacritics(s.lowercase())
-
-    private fun stripDiacritics(s: String): String {
-        val n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
-        val sb = StringBuilder(n.length)
-        for (c in n) {
-            when (Character.getType(c).toByte()) {
-                Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK,
-                Character.ENCLOSING_MARK -> {}
-                else -> sb.append(c)
-            }
-        }
-        return sb.toString()
-    }
+    private fun norm(s: String): String = LanguageDetector.stripDiacritics(s.lowercase())
 
     // ------------------------------------------------------------------
     // public entry
@@ -349,7 +337,6 @@ object SlovakPronunciation {
 
     // Mirrors _LENGTHEN in slovak.py (a -> a is unchanged there).
     private fun lengthenOf(lower: Char): String = when (lower) {
-        'á' -> "á"
         'é' -> "éé"
         'í' -> "ií"
         'ý' -> "yý"
@@ -375,14 +362,11 @@ object SlovakPronunciation {
         val y = when (v) {
             'í', 'ý' -> 'ÿ'
             'Í', 'Ý' -> 'Ÿ'
-            else -> v // i -> i is mapped to y below
-        }
-        val yy = when (v) {
             'i' -> 'y'
             'I' -> 'Y'
-            else -> y
+            else -> v
         }
-        head + d + yy + w.substring(head.length + 2)
+        head + d + y + w.substring(head.length + 2)
     }
 
     private fun adjHardE(text: String): String = ADJ_HARD_E_RE.replace(text) { m ->

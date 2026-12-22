@@ -201,4 +201,20 @@ class LexiconManagerTest {
         assertEquals("sk", r.items[0].lang)
         assertEquals(false, r.items[0].enabled)
     }
+
+    @Test
+    fun mergeImportAddsAndUpdates() {
+        val current = listOf(rule("a", "1"), rule("b", "2"))
+        val (merged, counts) = LexiconManager.mergeImport(current, listOf(rule("a", "1"), rule("b", "3"), rule("c", "4")))
+        assertEquals(1 to 1, counts)
+        assertEquals(listOf("1", "3", "4"), merged.map { it.replacement })
+        assertEquals(current[1].id, merged[1].id)
+    }
+
+    @Test
+    fun idsStayUnique() {
+        val json = """[{"id":"1","term":"x","replacement":"y"},{"id":"1","term":"z","replacement":"w"}]"""
+        assertEquals(2, LexiconManager.parseRulesJson(json).map { it.id }.distinct().size)
+        assertTrue(LexiconManager.parseImportJson(json).items.none { it.id == "1" })
+    }
 }

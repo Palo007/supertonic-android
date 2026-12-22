@@ -24,7 +24,9 @@ class CurrencyNormalizer {
         "US$" to "US dollars",
         "USD" to "US dollars",
         "NZ$" to "New Zealand dollars",
+        "NZD" to "New Zealand dollars",
         "HK$" to "Hong Kong dollars",
+        "HKD" to "Hong Kong dollars",
         "SGD" to "Singapore dollars",
         "S$" to "Singapore dollars",
         "GBP" to "British pounds",
@@ -37,16 +39,20 @@ class CurrencyNormalizer {
         "RMB" to "Renminbi"
     )
 
-    data class Rule(val pattern: Pattern, val replacement: (java.util.regex.Matcher) -> String)
+    private class Rule(val regex: Regex, val replacement: (MatchResult) -> String)
 
     private val rules: List<Rule> = initializeCurrencyRules()
 
     private fun initializeCurrencyRules(): List<Rule> {
         val symPattern = "[£€₹¥₩$]"
         val rulesList = mutableListOf<Rule>()
+        // ISO-style codes, and those plus the "C$"-style prefixes
+        val codes = currencyPrefixes.keys.filter { '$' !in it }.joinToString("|")
+        val prefixes = currencyPrefixes.keys.joinToString("|") { it.replace("$", "\\$") }
 
-        fun add(regex: String, replacement: (java.util.regex.Matcher) -> String) {
-            rulesList.add(Rule(Pattern.compile(regex, Pattern.CASE_INSENSITIVE), replacement))
+        // Pattern.toRegex(): Regex(p, IGNORE_CASE) would also turn on UNICODE_CASE.
+        fun add(regex: String, replacement: (MatchResult) -> String) {
+            rulesList.add(Rule(Pattern.compile(regex, Pattern.CASE_INSENSITIVE).toRegex(), replacement))
         }
 
         // ----------------------------------------------------------------------
@@ -54,7 +60,7 @@ class CurrencyNormalizer {
         // ----------------------------------------------------------------------
         // Removes commas from numbers (e.g., "5,000" -> "5000") to make parsing easier.
         add("(\\d{1,3}(?:,\\d{3})+)") { m ->
-            m.group(1)?.replace(",", "") ?: ""
+            m.value.replace(",", "")
         }
 
         // ----------------------------------------------------------------------
@@ -62,10 +68,10 @@ class CurrencyNormalizer {
         // ----------------------------------------------------------------------
         // Matches: INR 42.7 lakh crore, ₹ 15.7 thousand crore
         add("\\b(INR|₹)\\s*([\\d.]+(?:\\.\\d+)?)\\s*(lakh|thousand|k)\\s*(crore|cr)\\b") { m ->
-            val symbol = m.group(1)?.uppercase(Locale.ROOT) ?: ""
-            val amount = m.group(2) ?: ""
-            val mag1 = expandMagnitude(m.group(3) ?: "")
-            val mag2 = expandMagnitude(m.group(4) ?: "")
+            val symbol = m.groupValues[1].uppercase(Locale.ROOT)
+            val amount = m.groupValues[2]
+            val mag1 = expandMagnitude(m.groupValues[3])
+            val mag2 = expandMagnitude(m.groupValues[4])
 
             val currencyName = if (symbol == "₹" || symbol == "INR") "Indian rupees" else "rupees"
             val formattedAmount = formatAmount(amount)
@@ -77,10 +83,10 @@ class CurrencyNormalizer {
         // RULE 2: Parenthetical Currency Ranges
         // ----------------------------------------------------------------------
         // Matches: (INR5,000-INR10,000), (INR50crore-INR100crore)
-        add("\\((CAD|AUD|USD|GBP|EUR|INR|JPY|CNY|SGD|NZD|HKD|KRW|SR|RMB)\\s*([\\d.]+(?:\\s*(?:crore|lakh|bn|mn|m|b|k))?)\\s*-\\s*\\1\\s*([\\d.]+(?:\\s*(?:crore|lakh|bn|mn|m|b|k))?)\\)") { m ->
-            val code = m.group(1)?.uppercase(Locale.ROOT) ?: ""
-            val val1 = m.group(2)?.trim() ?: ""
-            val val2 = m.group(3)?.trim() ?: ""
+        add("\\(($codes)\\s*([\\d.]+(?:\\s*(?:crore|lakh|bn|mn|m|b|k))?)\\s*-\\s*\\1\\s*([\\d.]+(?:\\s*(?:crore|lakh|bn|mn|m|b|k))?)\\)") { m ->
+            val code = m.groupValues[1].uppercase(Locale.ROOT)
+            val val1 = m.groupValues[2].trim()
+            val val2 = m.groupValues[3].trim()
 
             val currencyName = currencyPrefixes[code] ?: code
             "between $val1 and $val2 $currencyName"
@@ -90,15 +96,13 @@ class CurrencyNormalizer {
         // RULE 3: Prefixed currencies with magnitude
         // ----------------------------------------------------------------------
         // Matches: SR3mn, RMB2bn, USD 5 billion
-        add("(C\\$|CA\\$|A\\$|AU\\$|US\\$|NZ\\$|HK\\$|S\\$|SR|RMB|CAD|AUD|USD|GBP|EUR|INR|JPY|CNY|SGD|NZD|HKD|KRW)\\s*([\\d.]+(?:\\.\\d+)?)\\s*(trillion|billion|million|crore|lakh|bn|mn|tn|m|b|k)") { m ->
-            val prefix = m.group(1) ?: ""
-            val amount = m.group(2) ?: ""
-            val suffix = m.group(3) ?: ""
+        add("($prefixes)\\s*([\\d.]+(?:\\.\\d+)?)\\s*(trillion|billion|million|crore|lakh|bn|mn|tn|m|b|k)") { m ->
+            val prefix = m.groupValues[1]
+            val amount = m.groupValues[2]
+            val suffix = m.groupValues[3]
 
-            var key = prefix.uppercase(Locale.ROOT)
-            if (key.startsWith("S") && !key.contains("$") && key != "SR" && key != "SGD") key = key.replace("S", "S$")
-
-            val currencyName = currencyPrefixes[key] ?: currencyPrefixes[key.replace("$", "")] ?: key
+            val key = prefix.uppercase(Locale.ROOT)
+            val currencyName = currencyPrefixes[key] ?: key
             val magnitude = expandMagnitude(suffix)
             val formattedAmount = formatAmount(amount)
             "$formattedAmount $magnitude $currencyName"
@@ -108,9 +112,9 @@ class CurrencyNormalizer {
         // RULE 4: Standard ISO code without magnitude
         // ----------------------------------------------------------------------
         // Matches: CAD 500, INR 5000
-        add("\\b(CAD|AUD|USD|GBP|EUR|INR|JPY|CNY|SGD|NZD|HKD|KRW|SR|RMB)\\s*([\\d.]+(?:\\.\\d+)?)\\b") { m ->
-            val code = m.group(1)?.uppercase(Locale.ROOT) ?: ""
-            val amount = m.group(2) ?: ""
+        add("\\b($codes)\\s*([\\d.]+(?:\\.\\d+)?)\\b") { m ->
+            val code = m.groupValues[1].uppercase(Locale.ROOT)
+            val amount = m.groupValues[2]
 
             val currencyName = currencyPrefixes[code] ?: code
             val formattedAmount = formatAmount(amount)
@@ -122,9 +126,9 @@ class CurrencyNormalizer {
         // ----------------------------------------------------------------------
         // Matches: £800m, €500bn
         add("($symPattern)([\\d.]+(?:\\.\\d+)?)\\s*(trillion|billion|million|crore|lakh|bn|mn|tn|m|b|k)\\b") { m ->
-            val symbol = m.group(1) ?: "$"
-            val amount = m.group(2) ?: ""
-            val suffix = m.group(3) ?: ""
+            val symbol = m.groupValues[1]
+            val amount = m.groupValues[2]
+            val suffix = m.groupValues[3]
 
             val currencyName = currencySymbols[symbol] ?: "dollars"
             val magnitude = expandMagnitude(suffix)
@@ -137,18 +141,11 @@ class CurrencyNormalizer {
         // ----------------------------------------------------------------------
         // Matches: ($1.08bn), (SR3mn)
         add("\\(($symPattern|C\\$|CA\\$|A\\$|AU\\$|US\\$|SR|RMB)\\s*([\\d.]+(?:\\.\\d+)?)(?:\\s*(trillion|billion|million|crore|lakh|bn|mn|tn|m|b|k))?\\)") { m ->
-            val symbol = m.group(1) ?: "$"
-            val amount = m.group(2) ?: ""
-            val suffix = m.group(3) ?: ""
+            val symbol = m.groupValues[1]
+            val amount = m.groupValues[2]
+            val suffix = m.groupValues[3]
 
-            var key = symbol.uppercase(Locale.ROOT)
-            if (key.startsWith("S") && !key.contains("$") && key != "SR") key = key.replace("S", "S$")
-
-            val currencyName = if (key.length > 1) {
-                currencyPrefixes[key] ?: currencyPrefixes[key.replace("$", "")] ?: "dollars"
-            } else {
-                currencySymbols[symbol] ?: "dollars"
-            }
+            val currencyName = currencyPrefixes[symbol.uppercase(Locale.ROOT)] ?: currencySymbols[symbol] ?: "dollars"
 
             val magnitude = if (suffix.isNotEmpty()) expandMagnitude(suffix) else ""
             val formattedAmount = formatAmount(amount)
@@ -158,46 +155,16 @@ class CurrencyNormalizer {
         }
 
         // ----------------------------------------------------------------------
-        // RULE 7: Plain symbol + amount with decimals
+        // RULE 7: Plain symbol + amount, with or without cents
         // ----------------------------------------------------------------------
-        // Matches: £10.50, $5.99
-        add("($symPattern)(\\d+)\\.(\\d{2})\\b") { m ->
-            val symbol = m.group(1) ?: "$"
-            val whole = m.group(2) ?: ""
-            val cents = m.group(3) ?: ""
-
+        // Matches: £10.50, $5.99, $500, ₹100
+        add("($symPattern)(\\d+)(?:\\.(\\d{2}))?\\b") { m ->
+            val (symbol, whole, cents) = m.destructured
             val currencyName = currencySymbols[symbol] ?: "dollars"
-
-            if (symbol == "₹") {
-                val formattedWhole = formatIndianAmount(whole)
-                if (cents == "00") {
-                    "$formattedWhole rupees"
-                } else {
-                    "$formattedWhole rupees and $cents paise"
-                }
+            if (cents.isEmpty() || cents == "00") {
+                "$whole $currencyName"
             } else {
-                if (cents == "00") {
-                    "$whole $currencyName"
-                } else {
-                    "$whole $currencyName and $cents cents"
-                }
-            }
-        }
-
-        // ----------------------------------------------------------------------
-        // RULE 8: Plain symbol + integer amount
-        // ----------------------------------------------------------------------
-        // Matches: $500, ₹100
-        add("($symPattern)(\\d+)\\b") { m ->
-            val symbol = m.group(1) ?: "$"
-            val amount = m.group(2) ?: ""
-            val currencyName = currencySymbols[symbol] ?: "dollars"
-
-            if (symbol == "₹") {
-                val formattedAmount = formatIndianAmount(amount)
-                "$formattedAmount rupees"
-            } else {
-                "$amount $currencyName"
+                "$whole $currencyName and $cents ${if (symbol == "₹") "paise" else "cents"}"
             }
         }
 
@@ -226,24 +193,6 @@ class CurrencyNormalizer {
         }
     }
 
-    private fun formatIndianAmount(amountStr: String): String {
-        // Just return the plain number, removing commas if any exist
-        val num = amountStr.replace(",", "").toLongOrNull()
-        return num?.toString() ?: amountStr
-    }
-
-    fun normalize(text: String): String {
-        var normalized = text
-        for (rule in rules) {
-            val matcher = rule.pattern.matcher(normalized)
-            val sb = StringBuffer()
-            while (matcher.find()) {
-                val replacement = rule.replacement(matcher).replace("\\", "\\\\").replace("$", "\\$")
-                matcher.appendReplacement(sb, replacement)
-            }
-            matcher.appendTail(sb)
-            normalized = sb.toString()
-        }
-        return normalized
-    }
+    fun normalize(text: String): String =
+        rules.fold(text) { t, rule -> rule.regex.replace(t) { rule.replacement(it) } }
 }

@@ -21,9 +21,7 @@ import java.util.regex.Pattern
 object TextPreprocessor {
 
     // Python's re is Unicode and only treats "\n" as a line terminator.
-    private val BASE = UnicodeRegex.FLAG or Pattern.UNIX_LINES
-
-    private fun rx(p: String, flags: Int = 0): Regex = Pattern.compile(p, BASE or flags).toRegex()
+    private fun rx(p: String, flags: Int = 0): Regex = UnicodeRegex.regex(p, flags or Pattern.UNIX_LINES)
 
     private val ANSI_RE = rx(
         """\x1b\[[0-?]*[ -/]*[@-~]""" +
@@ -313,14 +311,6 @@ object TextPreprocessor {
         return EMPTY_CALL_RE.replace(t, "")
     }
 
-    private fun isAlnumCp(cp: Int): Boolean {
-        if (Character.isLetter(cp)) return true
-        val t = Character.getType(cp)
-        return t == Character.DECIMAL_DIGIT_NUMBER.toInt() ||
-            t == Character.LETTER_NUMBER.toInt() ||
-            t == Character.OTHER_NUMBER.toInt()
-    }
-
     private fun stripCitations(text: String): String {
         var t = FOOTNOTE_DEF_RE.replace(text, "")
         t = SUP_DIGIT_RE.replace(t, "")
@@ -335,7 +325,7 @@ object TextPreprocessor {
         val afterSup = t
         t = SUB_RUN_RE.replace(afterSup) { m ->
             val before = afterSup.substring(maxOf(0, m.range.first - 2), m.range.first)
-            if (before.isNotEmpty() && isAlnumCp(before.codePointBefore(before.length))) m.value else ""
+            if (before.isNotEmpty() && CapsNormalizer.isAlnum(before.codePointBefore(before.length))) m.value else ""
         }
         t = BRACK_CARET_RE.replace(t, "")
         t = BRACK_NUM_RE.replace(t, "")

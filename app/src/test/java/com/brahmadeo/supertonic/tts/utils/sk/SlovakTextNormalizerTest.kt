@@ -180,13 +180,6 @@ class SlovakTextNormalizerTest {
         )
     }
 
-    @Test fun non_terminal_set_is_lowercase_and_dotted() {
-        assertTrue(SlovakTextNormalizer.NON_TERMINAL_ABBREV.all { it == it.lowercase() && it.endsWith(".") })
-        for (w in listOf("napr.", "atd.", "tj.", "tzn.")) {
-            assertTrue(w, w in SlovakTextNormalizer.NON_TERMINAL_ABBREV)
-        }
-    }
-
     // --- j. bare numbers ---
     @Test fun bare_numbers() {
         check(

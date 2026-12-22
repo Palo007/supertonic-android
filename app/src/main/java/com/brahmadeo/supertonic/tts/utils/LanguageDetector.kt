@@ -13,15 +13,13 @@ object LanguageDetector {
 
     private const val SK_DIACRITICS = "áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔŠŤÚÝŽ"
 
-    private val COMBINING_RE = Regex("[\\u0300-\\u036f]")
+    private val COMBINING_RE = Regex("\\p{M}+")
     // Python: \b\w+\b with re.UNICODE == maximal runs of letters/digits/underscore.
     private val WORD_RE = Regex("[\\p{L}\\p{N}_]+")
-    private val SPAN_RE = UnicodeRegex.regex("[.!?]+\\s+|\\n+")
-
     internal fun stripDiacritics(text: String): String =
         COMBINING_RE.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "")
 
-    internal val SK_STOPWORD_LIST: List<String> = listOf(
+    internal val SK_STOPWORDS: Set<String> = setOf(
         "a", "aj", "az", "k", "o", "s", "u", "v", "z", "aby", "ale", "alebo", "ani", "asi", "atd",
         "bez", "bol", "bola", "bolo", "boli", "by", "byt", "co", "da", "dat", "do", "dnes", "este",
         "hej", "ho", "hoj", "hoci", "ja", "je", "jeho", "jej", "jemu", "kam", "kazdy", "kde",
@@ -67,7 +65,7 @@ object LanguageDetector {
         "mladu", "ano", "dakujem", "ahoj", "cau", "nazdar",
     )
 
-    internal val EN_STOPWORD_LIST: List<String> = listOf(
+    internal val EN_STOPWORDS: Set<String> = setOf(
         "a", "about", "above", "after", "again", "against", "all", "also", "am", "an", "and",
         "any", "are", "as", "at", "be", "because", "been", "before", "being", "between", "both",
         "but", "by", "can", "could", "did", "do", "does", "doing", "down", "during", "each", "for",
@@ -82,9 +80,6 @@ object LanguageDetector {
         "yourself", "yourselves",
     )
 
-    internal val SK_STOPWORDS: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { SK_STOPWORD_LIST.toHashSet() }
-    internal val EN_STOPWORDS: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { EN_STOPWORD_LIST.toHashSet() }
-
     /** Stopword set for a language code, or null when there is none (only sk/en have one). */
     internal fun stopwordsFor(lang: String): Set<String>? = when (lang) {
         "sk" -> SK_STOPWORDS
@@ -98,7 +93,7 @@ object LanguageDetector {
     private fun countDiacritics(text: String): Int = text.count { it in SK_DIACRITICS }
 
     private fun countStopwords(words: List<String>, stop: Set<String>): Int =
-        words.count { stripDiacritics(it) in stop }
+        words.count { it in stop }
 
     /** Score is SK minus EN: positive = Slovak, zero/negative = English. */
     fun detectDetailed(text: String): Result {
@@ -115,8 +110,9 @@ object LanguageDetector {
             val share = diaWords.toDouble() / wordCount
             sk += minOf(12.0, 24.0 * share)
         }
-        sk += countStopwords(ws, SK_STOPWORDS).toDouble() / wordCount * 8.0
-        en += countStopwords(ws, EN_STOPWORDS).toDouble() / wordCount * 8.0
+        val plain = ws.map(::stripDiacritics)
+        sk += countStopwords(plain, SK_STOPWORDS).toDouble() / wordCount * 8.0
+        en += countStopwords(plain, EN_STOPWORDS).toDouble() / wordCount * 8.0
 
         return Result(if (sk > en) "sk" else "en", sk - en)
     }
@@ -135,34 +131,4 @@ object LanguageDetector {
         }
         return out
     }
-
-    /** Cut after sentence punctuation+whitespace or newline runs; joining the result equals the input. */
-    fun splitSpans(text: String): List<String> {
-        if (text.isEmpty()) return emptyList()
-        val out = ArrayList<String>()
-        var last = 0
-        for (m in SPAN_RE.findAll(text)) {
-            val end = m.range.last + 1
-            if (end > last) {
-                out.add(text.substring(last, end))
-                last = end
-            }
-        }
-        if (last < text.length) out.add(text.substring(last))
-        return out
-    }
-
-    /** Language covering the most characters; tie -> "en". */
-    fun dominant(segments: List<String>, langs: List<String>): String {
-        var sk = 0
-        var en = 0
-        for (i in 0 until minOf(segments.size, langs.size)) {
-            when (langs[i]) {
-                "sk" -> sk += segments[i].length
-                "en" -> en += segments[i].length
-            }
-        }
-        return if (sk > en) "sk" else "en"
-    }
-
 }
