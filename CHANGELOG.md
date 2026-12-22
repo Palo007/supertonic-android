@@ -30,9 +30,9 @@ history, books and saved audio.
   numbers ("z 2. nástupišťa", "v 1. polroku") are read as words.
 
 ### Privacy
-- **Microsoft telemetry removed**: ONNX Runtime 1.32, used since v3.3.8-fork.1, contains
-  a component that can send usage data to Microsoft. It started with the app and is now
-  removed and switched off. Whether earlier versions sent any data was not checked.
+- **Microsoft telemetry removed**: ONNX Runtime 1.31 and 1.32, used in all earlier versions
+  of this fork, contain a component that can send usage data to Microsoft. It started with
+  the app and is now removed and switched off. Whether earlier versions sent any data was not checked.
   Google ML Kit, used to read text from images, still contains a similar component from
   Google.
 - **Backup**: the Gemini API key and the models are no longer part of Android's backup.
