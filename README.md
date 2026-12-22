@@ -11,7 +11,8 @@ It is a release build that installs next to the original app, so you can keep bo
 - **AI summaries read aloud.** Share a web page, YouTube video or text to Supertonic, or select text in any app, and hear a Short, Medium, Detailed or Key points summary. You can also read the full text without summarizing. Uses your own free Gemini API key.
 - **Fast, reliable summaries.** A summary takes about 2–3 seconds with the default models. You can pick a primary and a backup model and set a timeout. The app switches to the backup when the primary is slow, busy or out of quota, and it tracks each model's daily quota.
 - **Screen reader in Supertonic's voice.** An in-app Select to Speak: tap text on screen to hear it at the app's own speed. It starts from a Quick Settings tile and has an OCR fallback for apps that hide their text (such as X).
-- **Much faster start of speech.** With the V3 model, audio starts about 3 seconds after you press play, compared to about 20 in the original app. With V1 it is about 1.5 seconds instead of 6 (measured on one phone right after opening the app). Resume is nearly instant, and queue transitions are smoother.
+- **Much faster start of speech.** With the V3 model, audio starts about 2 seconds after you press play, compared to about 20 in the original app. With V1 it is about 1.5 seconds instead of 6 (measured on one phone right after opening the app). Resume is nearly instant, and queue transitions are smoother.
+- **A smaller, faster V3 model.** The multilingual model takes about 200 MB instead of 380 MB and creates speech about twice as fast. In a blind listening test (one listener, Slovak and English) it sounded the same.
 - **Slovak, and mixed Slovak/English.** Full Slovak text normalization, plus language auto-detection for each sentence.
 - **Natural pauses and cleaner reading.** Pauses follow headings and paragraphs, with an adjustable sentence gap. Markdown, code and tables are not read aloud, and English numbers are read more naturally.
 - **Redesigned home and settings.** Read and Summarize in one place, quick voice and speed controls, and grouped settings pages.
@@ -46,53 +47,15 @@ We welcome community contributions to support new languages or improve existing 
 
 To add or improve support for a language, follow these steps:
 
-### 1. High-Level Text Normalization (Kotlin)
+### 1. Text Normalization (Kotlin)
 
-Text normalization prevents the engine from reading symbols literally (e.g. pronouncing "3" as English "three" instead of Hindi "तीन").
+Text normalization prevents the engine from reading symbols literally, for example "3" as English "three" in a Slovak text.
 
 - **Path:** [`app/src/main/java/com/brahmadeo/supertonic/tts/utils/TextNormalizer.kt`](app/src/main/java/com/brahmadeo/supertonic/tts/utils/TextNormalizer.kt)
-- **Action:** Add a routing check for your language prefix inside the `normalize` function, and implement your language-specific normalization logic:
+- **Action:** Add a check for your language inside the `normalize` function and call your own normalizer. It turns numbers, dates, currency, ranges and abbreviations into spoken words.
+- **Example:** Slovak, in [`utils/sk/SlovakTextNormalizer.kt`](app/src/main/java/com/brahmadeo/supertonic/tts/utils/sk/SlovakTextNormalizer.kt) (rules) and [`utils/sk/SlovakNumberSpeller.kt`](app/src/main/java/com/brahmadeo/supertonic/tts/utils/sk/SlovakNumberSpeller.kt) (numbers to words).
 
-```kotlin
-// Inside TextNormalizer.normalize()
-if (lowerLang.startsWith("hi")) {
-    return normalizeHindi(processedText)
-}
-```
-
-```kotlin
-// Example: Implementation of normalizeHindi
-private fun normalizeHindi(text: String): String {
-    // 1. Convert native scripts digits to latin digits (e.g. ०-९ -> 0-9)
-    var normalized = convertDevanagariDigits(text)
-    
-    // 2. Format ranges (e.g. "10-15" -> "10 से 15")
-    val rangePattern = Pattern.compile("\\b(\\d+)\\s*[-–—]\\s*(\\d+)\\b")
-    // Replace logic ...
-
-    // 3. Format currency (e.g. "₹500" -> "500 रुपये")
-    val currencyPattern = Pattern.compile("(?:\\bINR|₹)\\s*(\\d+(?:\\.\\d+)?)\\b")
-    // Replace logic ...
-
-    // 4. Convert remaining digits to words using NumberUtils
-    val numberPattern = Pattern.compile("\\b(\\d+(?:\\.\\d+)?)\\b")
-    // Replace each match using NumberUtils.convertHindi or NumberUtils.convertHindiDouble
-    return normalized
-}
-```
-
-### 2. Number to Word Expansion (Kotlin)
-
-- **Path:** [`app/src/main/java/com/brahmadeo/supertonic/tts/utils/NumberUtils.kt`](app/src/main/java/com/brahmadeo/supertonic/tts/utils/NumberUtils.kt)
-- **Action:** Implement utility functions to convert integer and decimal values into spoken words:
-
-```kotlin
-// Example signature:
-fun convertHindi(n: Long): String
-fun convertHindiDouble(d: Double): String
-```
-
-### 3. Sentence Splitting and Chunking (Rust)
+### 2. Sentence Splitting and Chunking (Rust)
 
 The JNI layer delegates text chunking to Rust, ensuring the display UI in `PlaybackActivity` matches the underlying audio chunks.
 
@@ -114,22 +77,14 @@ The JNI layer delegates text chunking to Rust, ensuring the display UI in `Playb
      ```
   3. Register your normalizer in the `get_normalizer` factory function in `rust/src/lang/mod.rs`.
 
-### 4. Language Selection UI and Resources (Kotlin)
+### 3. Language Menu (Kotlin)
 
-- **Paths:**
-  - [`app/src/main/res/values/strings.xml`](app/src/main/res/values/strings.xml)
-  - [`app/src/main/java/com/brahmadeo/supertonic/tts/MainActivity.kt`](app/src/main/java/com/brahmadeo/supertonic/tts/MainActivity.kt)
-- **Action:**
-  1. Declare the language display string in `strings.xml`:
-     ```xml
-     <string name="lang_hindi">Hindi</string>
-     ```
-  2. Add the string ID and language code mapping to the `languages` map in `MainActivity.kt`:
-     ```kotlin
-     R.string.lang_hindi to "hi"
-     ```
+- **Action:** Declare the name of the language in [`strings.xml`](app/src/main/res/values/strings.xml) and add a line to the list in [`utils/Languages.kt`](app/src/main/java/com/brahmadeo/supertonic/tts/utils/Languages.kt):
+  ```kotlin
+  Language("hi", R.string.lang_hindi, "hin-IND"),
+  ```
 
-### 5. Writing and Running Tests
+### 4. Writing and Running Tests
 
 Always write tests for the normalization expansions and chunking rules to prevent regressions.
 

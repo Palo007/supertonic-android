@@ -4,6 +4,50 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
+## v4.0.0-fork.1 — 2026-12-22
+
+A leaner and faster version. The code, libraries and models were reviewed line by line:
+about a quarter of the code and a quarter of the libraries are gone, and the APK is
+18% smaller. It updates earlier fork versions in place and keeps your settings,
+history, books and saved audio.
+
+### Faster
+- **Smaller, faster V3 model**: about 200 MB instead of 380 MB. On one phone, speech
+  starts after about 2 seconds instead of 4, and is created at 5.9x real time instead
+  of 2.7x (Slovak text, right after opening the app). It sounded the same in a blind
+  listening test (one listener, Slovak and English). If you already have V3, the app
+  offers a 65 MB update. Until you accept it, the old model keeps working.
+- **V1 for English in the app**: only the model that is needed gets loaded.
+
+### Slovak
+- Temperatures ("-3 °C"), titles before names ("Ing. Kováčová") and more ordinal
+  numbers ("z 2. nástupišťa", "v 1. polroku") are read as words.
+
+### Privacy
+- **Microsoft telemetry removed**: ONNX Runtime 1.32, used since v3.3.8-fork.1, contains
+  a component that can send usage data to Microsoft. It started with the app and is now
+  removed and switched off. Whether earlier versions sent any data was not checked.
+- **Backup**: the Gemini API key and the models are no longer part of Android's backup.
+  Books and saved audio are not included either.
+
+### Fixes
+- Words in very long sentences could be read in the wrong order.
+- Slovak sentences could be skipped without notice when the home screen was opened
+  while reading.
+- A new reading started right after Stop could be stopped as well.
+- Ebooks: text that belongs to two chapters of one file was read twice, and tapping a
+  chapter of a PDF read garbage. The limit of 15 books is gone.
+- Unplugging headphones now pauses the reading.
+- Exporting audio no longer switches the player to the book, and a cancelled export no
+  longer leaves a broken recording.
+
+### Removed
+- **Model V2**. Its files are deleted at the first start; V1 and V3 replace it.
+- **Special number rules for Hindi, Bulgarian and German**. These languages still work
+  with V3, but the model reads their numbers by itself.
+- **Spanish, French, Korean and Portuguese app menus**. The app is in English; reading
+  in these languages still works.
+
 ## v3.3.8-fork.2 — 2026-12-21
 
 The APK is now a release build. The earlier fork APKs were development builds,
