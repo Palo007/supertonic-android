@@ -4,6 +4,14 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
+## Unreleased
+
+- **Voice models page** in Settings: see which models are on the phone and how large they are,
+  download, delete or update them. The model choice moved there from Advanced.
+- **Automatic now uses V3 for English too.** V1 is used only if it is the only model, or if you choose it.
+  A first installation downloads V3.
+- A queued or resumed reading no longer goes silent after its model was deleted.
+
 ## v4.0.1-fork.1 — 2026-12-22
 
 - **Safer download of the V3 model**: the small V3 file now comes from this fork's own
