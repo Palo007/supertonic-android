@@ -4,7 +4,7 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
-## Unreleased
+## v4.1.0-fork.1 — 2026-12-25
 
 - **Voice models page** in Settings: see which models are on the phone and how large they are,
   download, delete or update them. The model choice moved there from Advanced.
