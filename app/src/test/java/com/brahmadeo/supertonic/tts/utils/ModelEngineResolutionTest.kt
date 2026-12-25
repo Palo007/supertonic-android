@@ -38,31 +38,28 @@ class ModelEngineResolutionTest {
     }
 
     @Test
-    fun testResolveModelVersion() {
-        // Default engine resolution
-        assertEquals("v1", AssetManager.resolveModelVersion("default", "en"))
-        assertEquals("v3", AssetManager.resolveModelVersion("default", "fr"))
-        assertEquals("v3", AssetManager.resolveModelVersion("default", "ko"))
-        assertEquals("v3", AssetManager.resolveModelVersion("default", "hi"))
-        assertEquals("v3", AssetManager.resolveModelVersion("default", "ja"))
+    fun testAutomaticPrefersV3() {
+        // "v2", saved by an older version of the app, and "" count as "default"
+        for (engine in listOf("default", "", "v2")) {
+            for (ready in listOf(emptySet(), setOf("v3"), setOf("v1", "v3"))) {
+                for (lang in listOf("en", "en-US", "fr", "sk")) {
+                    assertEquals("v3", AssetManager.resolveModelVersion(engine, lang, ready))
+                }
+            }
+            // v1 is the only model there: it keeps reading English, other languages need v3
+            assertEquals("v1", AssetManager.resolveModelVersion(engine, "en", setOf("v1")))
+            assertEquals("v3", AssetManager.resolveModelVersion(engine, "fr", setOf("v1")))
+        }
+    }
 
-        // Empty engine resolution defaults to language model version
-        assertEquals("v1", AssetManager.resolveModelVersion("", "en"))
-        assertEquals("v3", AssetManager.resolveModelVersion("", "hi"))
-
-        // Fixed v1 engine
-        assertEquals("v1", AssetManager.resolveModelVersion("v1", "en"))
-        // If v1 doesn't support Hindi, fallback to appropriate version (v3)
-        assertEquals("v3", AssetManager.resolveModelVersion("v1", "hi"))
-
-        // "v2", saved by an older version of the app, counts as "default"
-        assertEquals("v1", AssetManager.resolveModelVersion("v2", "en"))
-        assertEquals("v3", AssetManager.resolveModelVersion("v2", "fr"))
-        assertEquals("v3", AssetManager.resolveModelVersion("v2", "hi"))
-
-        // Fixed v3 engine
-        assertEquals("v3", AssetManager.resolveModelVersion("v3", "en"))
-        assertEquals("v3", AssetManager.resolveModelVersion("v3", "fr"))
-        assertEquals("v3", AssetManager.resolveModelVersion("v3", "hi"))
+    @Test
+    fun testChosenEngine() {
+        val both = setOf("v1", "v3")
+        assertEquals("v1", AssetManager.resolveModelVersion("v1", "en", both))
+        assertEquals("v3", AssetManager.resolveModelVersion("v1", "hi", both))
+        assertEquals("v3", AssetManager.resolveModelVersion("v3", "en", both))
+        // a choice that is not downloaded yet stays, so that it gets downloaded
+        assertEquals("v1", AssetManager.resolveModelVersion("v1", "en", setOf("v3")))
+        assertEquals("v3", AssetManager.resolveModelVersion("v3", "en", setOf("v1")))
     }
 }

@@ -470,14 +470,18 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
 
     /** Splits the text, so not on the main thread. The style path names the model. */
     private fun scriptFor(item: QueueItem, token: SupertonicTTS.CancelToken): SpeechScript {
-        val version = VERSION_IN_PATH.find(item.stylePath)?.groupValues?.get(1)
-            ?: AssetManager.resolveModelVersion(prefs.getString("preferred_model_engine", "default") ?: "default", item.lang)
+        // A queued or resumed reading may name a model that was deleted since (or v2): the same voice of another one.
+        val saved = VERSION_IN_PATH.find(item.stylePath)?.groupValues?.get(1)?.takeIf { AssetManager.isVersionReady(this, it) }
+        val version = saved
+            ?: AssetManager.modelFor(this, prefs.getString("preferred_model_engine", "default") ?: "default", item.lang)
         var stylePath = item.stylePath
-        if ("/v2/" in stylePath) { // saved before the v2 model was removed: the same voice of the new model
+        var lang = item.lang
+        if (saved == null) {
             val parts = stylePath.split(';')
             stylePath = AssetManager.stylePath(this, version, parts[0], parts.getOrNull(1), parts.getOrNull(2)?.toFloatOrNull() ?: 0.5f)
+            lang = AssetManager.sanitizeLanguageForModel(version, lang)
         }
-        return SpeechScript(this, version, item.text, item.lang, stylePath, item.steps, token)
+        return SpeechScript(this, version, item.text, lang, stylePath, item.steps, token)
     }
 
     /** Writes to a temporary file first, so a cancelled or failed export leaves nothing behind. */

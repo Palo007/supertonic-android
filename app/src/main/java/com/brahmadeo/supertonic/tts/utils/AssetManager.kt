@@ -29,22 +29,34 @@ object AssetManager {
     fun sanitizeLanguageForModel(version: String, currentLang: String): String =
         if (isLanguageSupported(version, currentLang)) currentLang else "en"
 
-    /** The preferred engine if it speaks [lang]. Otherwise ("default", or "v2" saved by an older version): v1 for English, v3 for the rest. */
-    fun resolveModelVersion(preferredEngine: String, lang: String): String = when {
+    /**
+     * The preferred engine if it speaks [lang]. Otherwise ("default", or "v2" saved by an older version) v3, the
+     * best model for every language; v1 only for English while it is the one model in [ready].
+     */
+    fun resolveModelVersion(preferredEngine: String, lang: String, ready: Set<String>): String = when {
         preferredEngine in BASE_URLS && isLanguageSupported(preferredEngine, lang) -> preferredEngine
-        cleanLang(lang) == "en" -> "v1"
+        cleanLang(lang) == "en" && "v3" !in ready && "v1" in ready -> "v1"
         else -> "v3"
     }
 
+    fun readyVersions(context: Context): Set<String> = BASE_URLS.keys.filterTo(mutableSetOf()) { isVersionReady(context, it) }
+
+    /** [resolveModelVersion] with the models that are on the phone. */
+    fun modelFor(context: Context, preferredEngine: String, lang: String): String =
+        resolveModelVersion(preferredEngine, lang, readyVersions(context))
+
     /**
-     * [resolveModelVersion] plus the Slovak/English rule, for text the user didn't pick a language for
-     * (screen reader, system voice): v1 would read Slovak as English, so v3 is used if it is downloaded.
-     * In the app itself the chosen language decides, because v1 reads English faster.
+     * [modelFor] plus the Slovak/English rule, for text the user didn't pick a language for (screen reader,
+     * system voice): v1 would read Slovak as English, so v3 is used if it is downloaded.
      */
     fun versionFor(context: Context, preferredEngine: String, lang: String): String {
-        val version = resolveModelVersion(preferredEngine, lang)
+        val version = modelFor(context, preferredEngine, lang)
         return if (version == "v1" && TextNormalizer.isAutoLangEnabled(context) && isVersionReady(context, "v3")) "v3" else version
     }
+
+    /** Bytes that [version] takes on the phone, imported voices and unfinished downloads included. */
+    fun sizeOnDisk(context: Context, version: String): Long =
+        File(context.filesDir, version).walk().filter { it.isFile }.sumOf { it.length() }
 
     fun modelPath(context: Context, version: String): String = File(context.filesDir, "$version/onnx").absolutePath
 

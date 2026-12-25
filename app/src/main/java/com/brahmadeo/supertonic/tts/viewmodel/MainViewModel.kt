@@ -106,10 +106,18 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     var modelQuestion by mutableStateOf<ModelQuestion?>(null)
 
     /** The models on the phone. */
-    private var readyVersions by mutableStateOf(emptySet<String>())
+    var readyVersions by mutableStateOf(emptySet<String>())
+        private set
+
+    /** Bytes on the phone by model, also of one whose download was not finished. */
+    var modelSizes by mutableStateOf(emptyMap<String, Long>())
+        private set
+    var isV3Outdated by mutableStateOf(false)
+        private set
 
     /** The model that the current settings lead to; it may still have to be downloaded. */
-    private var modelVersion by mutableStateOf("v1")
+    var modelVersion by mutableStateOf("v3")
+        private set
 
     /** File names of the voices of the current model, in menu order. */
     var voices by mutableStateOf(emptyList<String>())
@@ -122,9 +130,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private var downloadChoice: ModelChoice? = null
     private var pageJob: Job? = null
 
-    private val bothReady get() = readyVersions.size == 2
-    val canDeleteV1 get() = bothReady && modelVersion != "v1"
-    val canDeleteV3 get() = bothReady && lang == "en"
+    /** The app needs one model, so the last one can't be deleted. */
+    val canDeleteModel get() = readyVersions.size > 1 && !isInitializing
 
     /** Without another model there is nothing to go back to. */
     val canCloseDownload get() = readyVersions.isNotEmpty()
@@ -266,7 +273,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun choose(choice: ModelChoice) {
         viewModelScope.launch {
             val (version, isReady) = withContext(Dispatchers.IO) {
-                val version = AssetManager.resolveModelVersion(choice.engine, choice.lang)
+                val version = AssetManager.modelFor(app, choice.engine, choice.lang)
                 version to AssetManager.isVersionReady(app, version)
             }
             when {
@@ -289,19 +296,22 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         useModel(announce = true)
     }
 
+    /** From the model settings: gets the model without changing any choice. */
+    fun downloadModel(version: String) {
+        resetPlayer() // the next reading may use the new model
+        startDownload(version)
+    }
+
     fun deleteModel(version: String) {
         modelQuestion = null
-        val newEngine = if (engine == version) "default" else engine
         resetPlayer() // a reading or export with this model could not go on
+        isInitializing = true // nothing may start with the model that is going away
         viewModelScope.launch {
             withContext(Dispatchers.IO) { AssetManager.deleteVersion(app, version) }
             toast(app.getString(if (version == "v1") R.string.v1_deleted_msg else R.string.v3_deleted_msg))
-            if (version == "v3") {
-                apply(ModelChoice(newEngine, "en")) // the only language left
-            } else {
-                engine = newEngine
-                useModel()
-            }
+            if (engine == version) engine = "default"
+            if (version == "v3") lang = "en" // the only language left
+            useModel()
         }
     }
 
@@ -331,9 +341,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Looks up which models are there, which one the settings lead to, and its voices. */
     private suspend fun refreshModel() {
+        val (sizes, outdated) = withContext(Dispatchers.IO) {
+            listOf("v1", "v3").associateWith { AssetManager.sizeOnDisk(app, it) } to AssetManager.isV3Outdated(app)
+        }
+        modelSizes = sizes
+        isV3Outdated = outdated
         withContext(Dispatchers.IO) {
-            val ready = setOf("v1", "v3").filterTo(mutableSetOf()) { AssetManager.isVersionReady(app, it) }
-            val version = AssetManager.resolveModelVersion(engine, lang)
+            val ready = AssetManager.readyVersions(app)
+            val version = AssetManager.resolveModelVersion(engine, lang, ready)
             Triple(ready, version, Voices.list(app, version))
         }.let { (ready, version, files) ->
             readyVersions = ready
@@ -374,8 +389,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun closeDownload() {
-        downloadJob?.cancel()
+        val job = downloadJob
+        job?.cancel()
         download = null
+        viewModelScope.launch {
+            job?.join()
+            refreshModel() // shows what the download left behind
+        }
     }
 
     // --- Voices ---

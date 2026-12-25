@@ -205,7 +205,7 @@ class LexiconActivity : ComponentActivity() {
             val lang = prefs.getString("selected_lang", "en") ?: "en"
             val stylePath = withContext(Dispatchers.IO) {
                 val context = this@LexiconActivity
-                val version = AssetManager.resolveModelVersion(prefs.getString("preferred_model_engine", "default") ?: "default", lang)
+                val version = AssetManager.modelFor(context, prefs.getString("preferred_model_engine", "default") ?: "default", lang)
                 if (!AssetManager.isVersionReady(context, version)) return@withContext null
                 AssetManager.stylePath(context, version, prefs.getString("selected_voice", "F3.json") ?: "F3.json")
             }

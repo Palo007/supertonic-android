@@ -19,7 +19,7 @@ class CheckDataActivity : Activity() {
         val prefs = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE)
         val savedLang = prefs.getString("selected_lang", "en") ?: "en"
         val preferredEngine = prefs.getString("preferred_model_engine", "default") ?: "default"
-        val modelVersion = AssetManager.resolveModelVersion(preferredEngine, savedLang)
+        val modelVersion = AssetManager.modelFor(this, preferredEngine, savedLang)
 
         val voices = ArrayList(LANGUAGES.filter { AssetManager.isLanguageSupported(modelVersion, it.code) }.map { it.ttsTag })
         val isReady = AssetManager.isVersionReady(this, modelVersion)

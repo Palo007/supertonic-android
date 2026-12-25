@@ -8,7 +8,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,7 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Accessibility
@@ -40,13 +39,13 @@ import com.brahmadeo.supertonic.tts.ui.components.SpeedSlider
 import com.brahmadeo.supertonic.tts.utils.Voices
 import com.brahmadeo.supertonic.tts.utils.languageOf
 import com.brahmadeo.supertonic.tts.viewmodel.MainViewModel
-import com.brahmadeo.supertonic.tts.viewmodel.ModelQuestion
 import java.util.Locale
 import kotlin.math.roundToInt
 
 private const val PAGE_VOICE = "voice"
 private const val PAGE_SUMMARIES = "summaries"
 private const val PAGE_READER = "reader"
+private const val PAGE_MODELS = "models"
 private const val PAGE_ADVANCED = "advanced"
 
 /** By sibilance mode, see SupertonicTTS.sibilanceMode. */
@@ -58,7 +57,7 @@ private val SIBILANCE_LABELS = listOf(
     AppR.string.sibilance_deesser_aggressive
 )
 
-private fun engineLabel(engine: String): Int = when (engine) {
+internal fun engineLabel(engine: String): Int = when (engine) {
     "v1" -> AppR.string.model_engine_v1
     "v3" -> AppR.string.model_engine_v3
     else -> AppR.string.model_engine_default
@@ -75,6 +74,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onLexiconClick: () -> 
         PAGE_VOICE -> stringResource(AppR.string.setg_voice_speech)
         PAGE_SUMMARIES -> stringResource(AppR.string.setg_summaries)
         PAGE_READER -> stringResource(AppR.string.screen_reader_label)
+        PAGE_MODELS -> stringResource(AppR.string.setg_models)
         PAGE_ADVANCED -> stringResource(AppR.string.setg_advanced)
         else -> stringResource(AppR.string.setg_title)
     }
@@ -143,13 +143,6 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onLexiconClick: () -> 
                 PAGE_READER -> ScreenReaderSettingsRow()
 
                 PAGE_ADVANCED -> {
-                    DropdownSelector(
-                        stringResource(AppR.string.model_engine_label),
-                        listOf("default", "v1", "v3"),
-                        vm.engine,
-                        { stringResource(engineLabel(it)) },
-                        vm::chooseEngine
-                    )
                     SliderWithLabel(
                         label = stringResource(AppR.string.quality_label),
                         value = vm.steps.toFloat(),
@@ -181,18 +174,9 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onLexiconClick: () -> 
                             onCheckedChange = { vm.isAdvancedNormalization = it }
                         )
                     }
-
-                    if (vm.canDeleteV1 || vm.canDeleteV3) {
-                        SettingsGroup(title = stringResource(AppR.string.setg_danger_zone), icon = Icons.Default.Delete) {
-                            if (vm.canDeleteV1) {
-                                DangerRow(stringResource(AppR.string.action_delete_v1)) { vm.modelQuestion = ModelQuestion.Delete("v1") }
-                            }
-                            if (vm.canDeleteV3) {
-                                DangerRow(stringResource(AppR.string.action_delete_v3)) { vm.modelQuestion = ModelQuestion.Delete("v3") }
-                            }
-                        }
-                    }
                 }
+
+                PAGE_MODELS -> ModelSettingsSection(vm)
 
                 else -> {
                     SettingsNavRow(
@@ -204,6 +188,12 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onLexiconClick: () -> 
                             stringResource(languageOf(vm.lang).nameRes)
                         ).joinToString(" · "),
                         onClick = { page = PAGE_VOICE }
+                    )
+                    SettingsNavRow(
+                        icon = Icons.Default.Storage,
+                        title = stringResource(AppR.string.setg_models),
+                        subtitle = stringResource(engineLabel(vm.engine)),
+                        onClick = { page = PAGE_MODELS }
                     )
                     SettingsNavRow(
                         icon = Icons.Default.AutoAwesome,
@@ -229,7 +219,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onLexiconClick: () -> 
                     SettingsNavRow(
                         icon = Icons.Default.Tune,
                         title = stringResource(AppR.string.setg_advanced),
-                        subtitle = stringResource(engineLabel(vm.engine)),
+                        subtitle = null,
                         onClick = { page = PAGE_ADVANCED }
                     )
                 }
@@ -272,18 +262,6 @@ private fun SettingsNavRow(icon: ImageVector, title: String, subtitle: String?, 
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-    }
-}
-
-@Composable
-private fun DangerRow(text: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
     }
 }
 

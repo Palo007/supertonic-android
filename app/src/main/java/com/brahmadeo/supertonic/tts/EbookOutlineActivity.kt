@@ -171,7 +171,7 @@ class EbookOutlineActivity : ComponentActivity() {
             val engine = prefs.getString("preferred_model_engine", "default") ?: "default"
             AssetManager.stylePath(
                 this@EbookOutlineActivity,
-                version = AssetManager.resolveModelVersion(engine, lang),
+                version = AssetManager.modelFor(this@EbookOutlineActivity, engine, lang),
                 voice = prefs.getString("selected_voice", "F3.json") ?: "F3.json",
                 mixVoice = if (prefs.getBoolean("is_mixing_enabled", false)) prefs.getString("selected_voice_2", "M2.json") else null,
                 alpha = prefs.getFloat("mix_alpha", 0.5f)

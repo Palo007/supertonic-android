@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             SupertonicTheme(voiceFile = viewModel.voice) {
                 val download = viewModel.download
+                val screens = rememberSaveableStateHolder() // a download must not close the settings page
                 if (download != null) {
                     DownloadScreen(
                         state = download,
@@ -70,16 +72,18 @@ class MainActivity : ComponentActivity() {
                         onClose = if (viewModel.canCloseDownload) viewModel::closeDownload else null
                     )
                 } else {
-                    MainScreen(
-                        vm = viewModel,
-                        onRead = ::read,
-                        onResume = ::openRunningPlayer,
-                        onSavedAudioClick = { startActivity(Intent(this, SavedAudioActivity::class.java)) },
-                        onHistoryClick = { historyPicker.launch(Intent(this, HistoryActivity::class.java)) },
-                        onQueueClick = { startActivity(Intent(this, QueueActivity::class.java)) },
-                        onLexiconClick = { startActivity(Intent(this, LexiconActivity::class.java)) },
-                        onOpenEbookClick = ::openLibrary
-                    )
+                    screens.SaveableStateProvider("main") {
+                        MainScreen(
+                            vm = viewModel,
+                            onRead = ::read,
+                            onResume = ::openRunningPlayer,
+                            onSavedAudioClick = { startActivity(Intent(this, SavedAudioActivity::class.java)) },
+                            onHistoryClick = { historyPicker.launch(Intent(this, HistoryActivity::class.java)) },
+                            onQueueClick = { startActivity(Intent(this, QueueActivity::class.java)) },
+                            onLexiconClick = { startActivity(Intent(this, LexiconActivity::class.java)) },
+                            onOpenEbookClick = ::openLibrary
+                        )
+                    }
                     MainDialogs(
                         vm = viewModel,
                         onPlayNow = ::playNow,
