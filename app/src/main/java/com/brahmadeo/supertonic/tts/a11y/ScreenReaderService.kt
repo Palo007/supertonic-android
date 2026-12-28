@@ -150,9 +150,8 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
     override fun onTap(x: Int, y: Int) {
         val toScreenEnd = { blocks: List<TextBlock> -> ScreenTextLayout.fromPoint(blocks, x, y) }
-        val summarize = overlay?.summary == true
-        if (summarize || overlay?.toEnd == true) {
-            readLong(HIDE_DELAY_MS, LongTextReader.Start.Tap(x, y), summarize) { collectWithRetry(toScreenEnd) }
+        if (overlay?.toEnd == true) {
+            readLong(HIDE_DELAY_MS, LongTextReader.Start.Tap(x, y), overlay?.summary == true) { collectWithRetry(toScreenEnd) }
         } else {
             readAfterHide(toScreenEnd)
         }

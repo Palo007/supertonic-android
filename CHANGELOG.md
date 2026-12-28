@@ -4,6 +4,12 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
+## Unreleased
+
+- **New Read screen bar**: first choose On screen or To end, then switch Summary on or off.
+  A line next to the switch says what a tap will do.
+- With Summary on, On screen now summarizes only down to the bottom of the screen, and To end the whole text.
+
 ## v4.2.0-fork.1 — 2026-12-28
 
 - **Read to the end of a text, also below the screen.** Switch on "To end" in the Read screen bar and

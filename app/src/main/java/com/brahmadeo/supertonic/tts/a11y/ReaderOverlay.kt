@@ -18,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -148,7 +149,7 @@ class ReaderOverlay(
         get() = prefs.getBoolean(KEY_TO_END, false)
         private set(value) = prefs.edit().putBoolean(KEY_TO_END, value).apply()
 
-    /** Read a summary instead of the text; a tap then always takes the text to its end. */
+    /** Read a summary instead of the text itself. */
     var summary: Boolean
         get() = prefs.getBoolean(KEY_SUMMARY, false)
         private set(value) = prefs.edit().putBoolean(KEY_SUMMARY, value).apply()
@@ -294,17 +295,19 @@ class ReaderOverlay(
         private var curY = 0f
         private var dragging = false
 
-        // One compact pill at the bottom, so the whole page above stays free to tap or drag over.
+        private var refresh: () -> Unit = {}
+
+        // One low panel at the bottom, so the page above stays free to tap or drag over.
         private val card = buildCard()
         private val cardParams = LayoutParams(
-            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            cardWidth(), LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         ).apply { bottomMargin = dp(56) }
 
         init {
             setWillNotDraw(false)
             setBackgroundColor(0x22000000)
             addView(card, cardParams)
-            // The layer spans the whole screen, nav bar included: keep the pill just above it.
+            // The layer spans the whole screen, nav bar included: keep the panel just above it.
             setOnApplyWindowInsetsListener { _, insets ->
                 val nav = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
@@ -312,67 +315,133 @@ class ReaderOverlay(
                     @Suppress("DEPRECATION") insets.systemWindowInsetBottom
                 }
                 cardParams.bottomMargin = nav + dp(8)
+                cardParams.width = cardWidth() // the screen may have been rotated
                 card.layoutParams = cardParams
                 insets
             }
         }
 
+        private fun cardWidth() = min(screenSize().first - dp(24), dp(420))
+
+        /** Two rows: how much to read, then the switch between the full text and its summary. */
         private fun buildCard(): View {
-            val card = LinearLayout(service).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val card = row().apply {
+                orientation = LinearLayout.VERTICAL
                 isClickable = true // swallow touches so they never reach the layer
-                setPadding(dp(14), 0, dp(2), 0)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(0xE6303030.toInt())
+                setPadding(dp(6), dp(6), dp(6), dp(5))
+                background = pill(24, 0xFF1F2329.toInt()).apply { setStroke(dp(1), 0xFF3A414B.toInt()) }
+            }
+            val onScreen = button(R.drawable.ic_reader_on_screen, R.string.screen_reader_on_screen) { toEnd = false; refresh() }
+            val end = button(R.drawable.ic_reader_to_end, R.string.screen_reader_to_end) { toEnd = true; refresh() }
+            val amount = row().apply {
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                background = pill(21, 0xFF14171B.toInt())
+                addView(onScreen, LinearLayout.LayoutParams(0, dp(36), 1.2f))
+                addView(end, LinearLayout.LayoutParams(0, dp(36), 1f))
+            }
+            card.addView(row().apply {
+                addView(amount, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(button(R.drawable.ic_reader_all, R.string.screen_reader_whole_screen) { callbacks.onWholeScreen() }
+                    .apply { setPadding(dp(12), 0, dp(8), 0) }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(42)))
+                addView(icon(R.drawable.ic_reader_close).apply {
+                    contentDescription = service.getString(R.string.screen_reader_cancel)
+                    setPadding(dp(11), dp(11), dp(11), dp(11))
+                    setOnClickListener { hideSelection() }
+                }, LinearLayout.LayoutParams(dp(40), dp(42)))
+            })
+
+            val sparkle = icon(R.drawable.ic_reader_summary)
+            val name = label(14f).apply { setText(R.string.screen_reader_summary) }
+            val hint = label(12.5f).apply { setTextColor(MUTED); setPadding(dp(8), 0, dp(8), 0) }
+            val toggle = Toggle()
+            val summaryRow = row().apply {
+                setPadding(dp(12), 0, dp(6), 0)
+                addView(sparkle, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
+                addView(name)
+                // On a narrow screen the hint gives way, not the switch.
+                addView(hint, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(toggle, LinearLayout.LayoutParams(dp(42), dp(26)))
+                setOnClickListener { summary = !summary; refresh() }
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.className = "android.widget.Switch"
+                        info.isCheckable = true
+                        @Suppress("DEPRECATION")
+                        info.isChecked = summary
+                    }
                 }
             }
-            card.addView(TextView(service).apply {
-                text = service.getString(R.string.screen_reader_hint)
-                setTextColor(0xCCFFFFFF.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                // On a narrow screen the hint gives way, not the buttons.
-            }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))
-            card.addView(switchButton(R.string.screen_reader_to_end, { toEnd }) { toEnd = it })
-            card.addView(switchButton(R.string.screen_reader_summary, { summary }) { summary = it })
-            card.addView(textButton(service.getString(R.string.screen_reader_whole_screen)) {
-                callbacks.onWholeScreen()
-            })
-            card.addView(textButton("\u2715") { hideSelection() }.apply {
-                contentDescription = service.getString(R.string.screen_reader_cancel)
-            })
+            card.addView(summaryRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(40)).apply { topMargin = dp(3) })
+
+            refresh = {
+                for ((view, on) in listOf(onScreen to !toEnd, end to toEnd)) {
+                    view.isSelected = on
+                    view.background = if (on) pill(18, 0xFF48515C.toInt()) else null
+                }
+                val color = if (summary) ACCENT else TEXT
+                sparkle.setColorFilter(color)
+                name.setTextColor(color)
+                toggle.invalidate()
+                hint.setText(
+                    when {
+                        toEnd && summary -> R.string.screen_reader_hint_end_summary
+                        toEnd -> R.string.screen_reader_hint_end
+                        summary -> R.string.screen_reader_hint_screen_summary
+                        else -> R.string.screen_reader_hint_screen
+                    }
+                )
+            }
+            refresh()
             return card
         }
 
-        private fun switchButton(label: Int, isOn: () -> Boolean, set: (Boolean) -> Unit): TextView {
-            lateinit var button: TextView
-            fun show() {
-                button.isSelected = isOn()
-                button.setTextColor(if (isOn()) 0xFF102027.toInt() else 0xFF90CAF9.toInt())
-                button.background = if (!isOn()) null else GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(0xFF90CAF9.toInt())
-                }
-            }
-            button = textButton(service.getString(label)) { set(!isOn()); show() }
-            show()
-            return button
+        private fun row() = LinearLayout(service).apply { gravity = Gravity.CENTER_VERTICAL }
+
+        private fun pill(radius: Int, color: Int) = GradientDrawable().apply {
+            cornerRadius = dp(radius).toFloat()
+            setColor(color)
         }
 
-        private fun textButton(label: String, onClick: () -> Unit) = TextView(service).apply {
-            text = label
-            setTextColor(0xFF90CAF9.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            isAllCaps = false
+        private fun icon(res: Int) = ImageView(service).apply {
+            setImageResource(res)
+            setColorFilter(TEXT)
+        }
+
+        private fun label(size: Float) = TextView(service).apply {
+            setTextColor(TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+
+        private fun button(icon: Int, label: Int, onClick: () -> Unit) = row().apply {
             gravity = Gravity.CENTER
-            minHeight = dp(40)
-            minWidth = dp(40)
-            setPadding(dp(10), 0, dp(10), 0)
-            isClickable = true
+            addView(icon(icon), LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(6) })
+            addView(label(13f).apply { setText(label) })
             setOnClickListener { onClick() }
+        }
+
+        /** The on/off switch of the summary row; the row itself takes the tap. */
+        private inner class Toggle : View(service) {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+            override fun onDraw(canvas: Canvas) {
+                val w = width.toFloat()
+                val h = height.toFloat()
+                val line = dp(2).toFloat()
+                paint.color = if (summary) ACCENT else 0xFF8B96A3.toInt()
+                canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, paint)
+                if (summary) {
+                    paint.color = 0xFF0B2A45.toInt()
+                    canvas.drawCircle(w - h / 2, h / 2, dp(9).toFloat(), paint)
+                } else {
+                    paint.color = 0xFF14171B.toInt()
+                    canvas.drawRoundRect(line, line, w - line, h - line, h / 2 - line, h / 2 - line, paint)
+                    paint.color = 0xFF8B96A3.toInt()
+                    canvas.drawCircle(h / 2, h / 2, dp(7).toFloat(), paint)
+                }
+            }
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -429,6 +498,9 @@ class ReaderOverlay(
 
     private companion object {
         const val TAG = "ReaderOverlay"
+        const val TEXT = 0xFFF1F4F8.toInt()
+        const val MUTED = 0xFFA9B2BD.toInt()
+        const val ACCENT = 0xFFA8D1FF.toInt()
         const val KEY_X = "reader_bubble_x"
         const val KEY_Y = "reader_bubble_y"
         const val KEY_TO_END = "reader_to_end"

@@ -179,8 +179,12 @@
     <string name="v1_deleted_msg">Model v1 deleted successfully</string>
     <!-- Screen reader (own Select to Speak) -->
     <string name="screen_reader_service_label">Supertonic Screen Reader</string>
-    <string name="screen_reader_service_desc">Reads text on your screen aloud with Supertonic voices and the speed, language and voice set in the Supertonic app. Tap the Read screen tile in Quick Settings, then tap a paragraph to read from there, drag over an area, or choose All. With To end switched on, a tap reads the text to its end and scrolls the app to find the rest. While reading, a small button lets you pause (tap) or stop (long-press). Text on screen is read only when you ask for it and stays on your phone, unless you ask for a summary: then that text is sent to Google Gemini.</string>
-    <string name="screen_reader_hint">Tap or drag to read</string>
+    <string name="screen_reader_service_desc">Reads text on your screen aloud with Supertonic voices and the speed, language and voice set in the Supertonic app. Tap the Read screen tile in Quick Settings, then tap a paragraph to read from there, drag over an area, or choose All. On screen reads down to the bottom of the screen; To end reads the whole text and scrolls the app to find the rest. With Summary switched on, you hear a summary instead. While reading, a small button lets you pause (tap) or stop (long-press). Text on screen is read only when you ask for it and stays on your phone, unless you ask for a summary: then that text is sent to Google Gemini.</string>
+    <string name="screen_reader_hint_screen">Tap where to start</string>
+    <string name="screen_reader_hint_end">Tap a text to hear all of it</string>
+    <string name="screen_reader_hint_screen_summary">Tap where it should start</string>
+    <string name="screen_reader_hint_end_summary">Tap a text for its summary</string>
+    <string name="screen_reader_on_screen">On screen</string>
     <string name="screen_reader_to_end">To end</string>
     <string name="screen_reader_summary">Summary</string>
     <string name="screen_reader_whole_screen">All</string>
