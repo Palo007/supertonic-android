@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
@@ -155,7 +156,14 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
                 override fun onPause() = pause()
                 override fun onStop() = stop()
             })
-            isActive = true
+            // Media cards in shades and islands need a title. Not the text itself: it may be private, and the
+            // lock screen and Bluetooth devices show this too.
+            setMetadata(
+                MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, getString(R.string.app_name))
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, getString(R.string.notif_playing))
+                    .build()
+            )
         }
         ContextCompat.registerReceiver(
             this, noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED
@@ -543,6 +551,9 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
                 .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f)
                 .build()
         )
+        mediaSession.setSessionActivity(playerIntent()) // what a tap on the media card opens
+        // Only while there is something to control: an idle session would keep the headset buttons from other players.
+        mediaSession.isActive = mode == Mode.READING
     }
 
     /** Makes this a started service, so it does not die when all activities unbind. */
@@ -567,14 +578,18 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
         }
     }
 
-    private fun buildNotification(): Notification {
+    /** Opens the player with what is read now. */
+    private fun playerIntent(): PendingIntent {
         val activityIntent = Intent(this, PlaybackActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("is_resume", true)
             if (oneShotActive) putExtra("is_oneshot", true)
         }
-        val pendingIntent = PendingIntent.getActivity(this, if (oneShotActive) 1 else 0, activityIntent,
+        return PendingIntent.getActivity(this, if (oneShotActive) 1 else 0, activityIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun buildNotification(): Notification {
         val status = when {
             mode == Mode.EXPORTING -> R.string.notif_exporting
             !isPlaying -> R.string.notif_paused
@@ -585,7 +600,7 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(status))
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentIntent(pendingIntent)
+            .setContentIntent(playerIntent())
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setStyle(androidx.media.app.NotificationCompat.MediaStyle().setMediaSession(mediaSession.sessionToken).setShowActionsInCompactView(0))
         if (!oneShotActive) cover?.let { builder.setLargeIcon(it) }
