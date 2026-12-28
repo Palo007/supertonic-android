@@ -4,7 +4,7 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
-## Unreleased
+## v4.2.0-fork.1 — 2026-12-28
 
 - **Read to the end of a text, also below the screen.** Switch on "To end" in the Read screen bar and
   tap a text, or select a few words and choose "Supertonic: read to end". Where an app only shows
