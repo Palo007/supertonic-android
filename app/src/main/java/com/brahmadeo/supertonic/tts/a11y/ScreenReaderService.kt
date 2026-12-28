@@ -17,6 +17,17 @@ import android.widget.Toast
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import com.brahmadeo.supertonic.tts.R
+import com.brahmadeo.supertonic.tts.summary.GeminiSummarizer
+import com.brahmadeo.supertonic.tts.summary.SourceKind
+import com.brahmadeo.supertonic.tts.summary.SourceText
+import com.brahmadeo.supertonic.tts.summary.SummaryPrefs
+import com.brahmadeo.supertonic.tts.summary.asSummaryException
+import com.brahmadeo.supertonic.tts.summary.failureMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Select-to-speak style reader, started from the "Read screen" Quick Settings tile: pick text on
@@ -32,6 +43,9 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     private val longReader = LongTextReader(this)
     /** [longReader] is collecting a text. Main thread only. */
     private var readingLong = false
+    private val scope = MainScope()
+    /** Gemini is summarizing a collected text. Main thread only. */
+    private var summaryJob: Job? = null
 
     /** One of our reads is running (playing or paused). */
     val isReading: Boolean get() = speaker?.isActive == true
@@ -55,8 +69,10 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         val selected = requestedSelection
         startRequestedAt = 0L
         requestedSelection = null
+        val summarize = requestedSummary
+        requestedSummary = false
         if (requested != 0L && SystemClock.elapsedRealtime() - requested < START_REQUEST_TTL_MS) {
-            if (selected != null) readToEnd(selected)
+            if (selected != null) readToEnd(selected, summarize)
             else handler.postDelayed({ startSelection() }, SHADE_DELAY_MS)
         }
     }
@@ -67,6 +83,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         when {
             ov.isSelecting -> ov.hideSelection()
             readingLong -> longReader.cancel()
+            summaryJob?.isActive == true -> summaryJob?.cancel()
             isReading -> speaker?.stop()
             else -> {
                 dismissShade()
@@ -112,6 +129,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     private fun teardown() {
         handler.removeCallbacksAndMessages(null)
         longReader.cancel()
+        scope.cancel()
         executor.shutdownNow()
         if (instance === this) instance = null
         overlay?.removeAll()
@@ -132,24 +150,25 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
     override fun onTap(x: Int, y: Int) {
         val toScreenEnd = { blocks: List<TextBlock> -> ScreenTextLayout.fromPoint(blocks, x, y) }
-        if (overlay?.toEnd == true) {
-            readLong(HIDE_DELAY_MS, LongTextReader.Start.Tap(x, y)) { collectWithRetry(toScreenEnd) }
+        val summarize = overlay?.summary == true
+        if (summarize || overlay?.toEnd == true) {
+            readLong(HIDE_DELAY_MS, LongTextReader.Start.Tap(x, y), summarize) { collectWithRetry(toScreenEnd) }
         } else {
             readAfterHide(toScreenEnd)
         }
     }
 
-    /** "Read to end" in the menu of selected text: from the start of the selection to the end of its text. */
-    fun readToEnd(selected: String) {
+    /** The text menu: from the start of the selection to the end of its text, read as it is or summarized. */
+    fun readToEnd(selected: String, summarize: Boolean) {
         // The menu's activity has to close first, so that the app with the text is on top again.
-        readLong(MENU_DELAY_MS, LongTextReader.Start.Selection(selected)) { selected }
+        readLong(MENU_DELAY_MS, LongTextReader.Start.Selection(selected), summarize) { selected }
     }
 
-    private fun readLong(delayMs: Long, start: LongTextReader.Start, fallback: () -> String) {
+    private fun readLong(delayMs: Long, start: LongTextReader.Start, summarize: Boolean, fallback: () -> String) {
         if (busy.get()) return
         longReader.reset()
         readingLong = true
-        readAfterHide(delayMs) {
+        readAfterHide(delayMs, summarize) {
             val text = if (longReader.isCancelled) null else longReader.read(start)
             if (longReader.isCancelled) null else text ?: fallback()
         }
@@ -196,11 +215,12 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     }
 
     private fun readAfterHide(select: (List<TextBlock>) -> List<TextBlock>) =
-        readAfterHide(HIDE_DELAY_MS) { collectWithRetry(select) }
+        readAfterHide(HIDE_DELAY_MS, overlay?.summary == true) { collectWithRetry(select) }
 
-    /** Hides the selection layer, waits for it to disappear, then reads the collected text; null reads nothing. */
-    private fun readAfterHide(delayMs: Long, collect: () -> String?) {
+    /** Hides the selection layer, waits for it to disappear, then reads the collected text or its summary; null reads nothing. */
+    private fun readAfterHide(delayMs: Long, summarize: Boolean, collect: () -> String?) {
         if (!busy.compareAndSet(false, true)) return
+        summaryJob?.cancel()
         overlay?.hideSelection()
         handler.postDelayed({
             try {
@@ -212,7 +232,9 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
                     handler.post {
                         busy.set(false)
                         readingLong = false
-                        if (speaker != null && text != null) speakText(text)
+                        if (speaker != null && text != null) {
+                            if (summarize && text.isNotBlank()) speakSummary(text) else speakText(text)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -258,13 +280,31 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         } catch (_: Exception) { }
     }
 
-    private fun speakText(text: String) {
+    private fun speakSummary(text: String) {
+        toast(R.string.summary_summarizing)
+        summaryJob = scope.launch {
+            try {
+                val source = SourceText(text, SourceKind.PLAIN)
+                val summary = GeminiSummarizer.summarize(this@ScreenReaderService, source, SummaryPrefs.defaultStyle(this@ScreenReaderService))
+                // Gemini pads a short text: then the text itself is the better summary.
+                if (summary.length < text.length) speakText(summary, R.string.history_source_summary) else speakText(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "summary failed", e)
+                val message = failureMessage(this@ScreenReaderService, e.asSummaryException())
+                Toast.makeText(this@ScreenReaderService, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun speakText(text: String, source: Int = R.string.history_source_screen_reader) {
         if (text.isBlank()) {
             toast(R.string.screen_reader_nothing)
             return
         }
         val sp = speaker ?: return
-        if (!sp.speak(text, getString(R.string.history_source_screen_reader))) toast(R.string.screen_reader_no_model)
+        if (!sp.speak(text, getString(source))) toast(R.string.screen_reader_no_model)
     }
 
     private fun toast(res: Int) {
@@ -299,6 +339,9 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
         /** Set together with [startRequestedAt]: read from this selected text instead. */
         @Volatile var requestedSelection: String? = null
+
+        /** Set together with [requestedSelection]: read only a summary. */
+        @Volatile var requestedSummary = false
 
         /**
          * "Read screen" in the app icon's long-press menu, also usable by launchers and KeyMapper.

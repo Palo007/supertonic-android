@@ -241,6 +241,18 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Text-selection menu: the same text, but only its summary is read. -->
+        <activity-alias android:name=".a11y.SummarizeToEndAlias"
+            android:targetActivity=".a11y.ReadScreenActivity"
+            android:exported="true"
+            android:label="@string/process_text_summary_to_end_label">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
         <service android:name=".a11y.ReadScreenTileService"
             android:exported="true"
             android:icon="@drawable/ic_tile_read_screen"

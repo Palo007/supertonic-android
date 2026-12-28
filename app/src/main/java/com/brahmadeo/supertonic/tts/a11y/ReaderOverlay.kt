@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -146,6 +147,11 @@ class ReaderOverlay(
     var toEnd: Boolean
         get() = prefs.getBoolean(KEY_TO_END, false)
         private set(value) = prefs.edit().putBoolean(KEY_TO_END, value).apply()
+
+    /** Read a summary instead of the text; a tap then always takes the text to its end. */
+    var summary: Boolean
+        get() = prefs.getBoolean(KEY_SUMMARY, false)
+        private set(value) = prefs.edit().putBoolean(KEY_SUMMARY, value).apply()
 
     /** The bubble exists only while a read runs and the selection layer is not shown. */
     private fun syncBubble() {
@@ -327,8 +333,11 @@ class ReaderOverlay(
                 setTextColor(0xCCFFFFFF.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 maxLines = 1
-            })
-            card.addView(toEndButton())
+                ellipsize = TextUtils.TruncateAt.END
+                // On a narrow screen the hint gives way, not the buttons.
+            }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(switchButton(R.string.screen_reader_to_end, { toEnd }) { toEnd = it })
+            card.addView(switchButton(R.string.screen_reader_summary, { summary }) { summary = it })
             card.addView(textButton(service.getString(R.string.screen_reader_whole_screen)) {
                 callbacks.onWholeScreen()
             })
@@ -338,17 +347,17 @@ class ReaderOverlay(
             return card
         }
 
-        private fun toEndButton(): TextView {
+        private fun switchButton(label: Int, isOn: () -> Boolean, set: (Boolean) -> Unit): TextView {
             lateinit var button: TextView
             fun show() {
-                button.isSelected = toEnd
-                button.setTextColor(if (toEnd) 0xFF102027.toInt() else 0xFF90CAF9.toInt())
-                button.background = if (!toEnd) null else GradientDrawable().apply {
+                button.isSelected = isOn()
+                button.setTextColor(if (isOn()) 0xFF102027.toInt() else 0xFF90CAF9.toInt())
+                button.background = if (!isOn()) null else GradientDrawable().apply {
                     cornerRadius = dp(20).toFloat()
                     setColor(0xFF90CAF9.toInt())
                 }
             }
-            button = textButton(service.getString(R.string.screen_reader_to_end)) { toEnd = !toEnd; show() }
+            button = textButton(service.getString(label)) { set(!isOn()); show() }
             show()
             return button
         }
@@ -423,5 +432,6 @@ class ReaderOverlay(
         const val KEY_X = "reader_bubble_x"
         const val KEY_Y = "reader_bubble_y"
         const val KEY_TO_END = "reader_to_end"
+        const val KEY_SUMMARY = "reader_summary"
     }
 }
