@@ -4,7 +4,7 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
-## Unreleased
+## v4.3.0-fork.1 — 2026-12-28
 
 - **New Read screen bar**: first choose On screen or To end, then switch Summary on or off.
   A line next to the switch says what a tap will do.
