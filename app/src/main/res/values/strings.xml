@@ -184,6 +184,7 @@
     <string name="screen_reader_to_end">To end</string>
     <string name="screen_reader_summary">Summary</string>
     <string name="screen_reader_whole_screen">All</string>
+    <string name="screen_reader_too_short">Too short to summarize, reading the text</string>
     <string name="screen_reader_cancel">Cancel</string>
     <string name="screen_reader_nothing">No text found here</string>
     <string name="screen_reader_no_model">Open Supertonic to download a voice first</string>

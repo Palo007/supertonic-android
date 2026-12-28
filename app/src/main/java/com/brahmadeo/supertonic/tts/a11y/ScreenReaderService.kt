@@ -281,13 +281,17 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     }
 
     private fun speakSummary(text: String) {
+        if (text.length < MIN_SUMMARY_CHARS) {
+            toast(R.string.screen_reader_too_short)
+            speakText(text)
+            return
+        }
         toast(R.string.summary_summarizing)
         summaryJob = scope.launch {
             try {
                 val source = SourceText(text, SourceKind.PLAIN)
                 val summary = GeminiSummarizer.summarize(this@ScreenReaderService, source, SummaryPrefs.defaultStyle(this@ScreenReaderService))
-                // Gemini pads a short text: then the text itself is the better summary.
-                if (summary.length < text.length) speakText(summary, R.string.history_source_summary) else speakText(text)
+                speakText(summary, R.string.history_source_summary)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -314,6 +318,8 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     companion object {
         private const val TAG = "ScreenReaderService"
         private const val HIDE_DELAY_MS = 150L
+        /** One or two sentences: there is nothing to leave out. */
+        private const val MIN_SUMMARY_CHARS = 150
         private const val MENU_DELAY_MS = 600L
         /** Lets the notification shade finish collapsing before the selection layer appears. */
         private const val SHADE_DELAY_MS = 350L

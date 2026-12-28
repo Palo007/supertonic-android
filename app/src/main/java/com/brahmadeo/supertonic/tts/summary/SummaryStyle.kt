@@ -3,19 +3,31 @@ package com.brahmadeo.supertonic.tts.summary
 import androidx.annotation.StringRes
 import com.brahmadeo.supertonic.tts.R
 
-enum class SummaryStyle(val key: String, @StringRes val labelRes: Int) {
-    SHORT("short", R.string.summary_style_short),
-    MEDIUM("medium", R.string.summary_style_medium),
-    DETAILED("detailed", R.string.summary_style_detailed),
-    KEY_POINTS("key_points", R.string.summary_style_key_points);
+/** [words] is about how long a summary in this style gets. */
+enum class SummaryStyle(val key: String, @StringRes val labelRes: Int, val words: Int) {
+    SHORT("short", R.string.summary_style_short, 50),
+    MEDIUM("medium", R.string.summary_style_medium, 150),
+    DETAILED("detailed", R.string.summary_style_detailed, 300),
+    KEY_POINTS("key_points", R.string.summary_style_key_points, 150);
 
     companion object {
         fun fromKey(key: String?): SummaryStyle = entries.firstOrNull { it.key == key } ?: MEDIUM
     }
 }
 
-fun buildPrompt(style: SummaryStyle, kind: SourceKind, allowedLanguages: List<String>, fallbackLanguage: String, forcedLanguage: String? = null): String {
-    val length = when (style) {
+/**
+ * Word limit for a text that is short for [style], null when the style's own length fits.
+ * Asked for 100 words about a text of 80, Gemini makes things up to fill them.
+ */
+fun wordLimit(style: SummaryStyle, sourceChars: Int): Int? =
+    (sourceChars / CHARS_PER_WORD / 3).takeIf { it < style.words }?.coerceAtLeast(MIN_SUMMARY_WORDS)
+
+private const val CHARS_PER_WORD = 6
+private const val MIN_SUMMARY_WORDS = 12
+
+fun buildPrompt(style: SummaryStyle, kind: SourceKind, sourceChars: Int, allowedLanguages: List<String>, fallbackLanguage: String, forcedLanguage: String? = null): String {
+    val limit = wordLimit(style, sourceChars)
+    val length = if (limit != null) "Summarize the source in at most $limit words, in one or a few plain sentences. Use only what the source says." else when (style) {
         SummaryStyle.SHORT -> "Summarize the source in 2 to 3 sentences."
         SummaryStyle.MEDIUM -> "Summarize the source in one paragraph of about 100 to 150 words."
         SummaryStyle.DETAILED -> "Summarize the source in 3 to 5 short paragraphs separated by blank lines, covering all main ideas and important details."

@@ -11,6 +11,7 @@ The fork is based on upstream version 3.3.8.
   part of the text, the reader scrolls it. It stops at a row of buttons, a message field or the end of the page.
 - **Hear only a summary of the text.** Switch on "Summary" in the Read screen bar and tap a text, or select a few
   words and choose "Supertonic: summarize to end". Uses the Gemini key and default style from Settings; the text is sent to Google.
+- **Summaries of short texts are really shorter than the text**, at most about a third of it.
 - **Supertonic's entries are now also in the text menu of the Meta AI app.**
 - **Source labels such as "Citation reuters.com +1" are no longer read aloud.**
 

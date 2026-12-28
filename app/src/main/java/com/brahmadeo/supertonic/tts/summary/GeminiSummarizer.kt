@@ -45,7 +45,7 @@ object GeminiSummarizer {
             val text = cutAtSentence(source.text.trim(), MAX_INPUT_CHARS, MAX_INPUT_CHARS / 2)
             val fallback = SummaryLanguages.byCode(SummaryPrefs.fallbackLang(context)).englishName
             val allowedNames = SummaryLanguages.englishNames(SummaryPrefs.allowedLangs(context))
-            val prompt = buildPrompt(style, source.kind, allowedNames, fallback, forcedLanguage)
+            val prompt = buildPrompt(style, source.kind, text.length, allowedNames, fallback, forcedLanguage)
             val firstAnswerMs = SummaryPrefs.timeoutSec(context) * 1000L
             val fast = SummaryPrefs.fastThinking(context)
             val models = QuotaTracker.order(context, listOf(SummaryPrefs.model(context), SummaryPrefs.secondaryModel(context)))
