@@ -142,6 +142,11 @@ class ReaderOverlay(
 
     val isSelecting: Boolean get() = selectionView != null
 
+    /** A tap reads to the end of the text, also below the screen. Stays as the user left it. */
+    var toEnd: Boolean
+        get() = prefs.getBoolean(KEY_TO_END, false)
+        private set(value) = prefs.edit().putBoolean(KEY_TO_END, value).apply()
+
     /** The bubble exists only while a read runs and the selection layer is not shown. */
     private fun syncBubble() {
         if (active && selectionView == null) showBubble() else removeBubbleView()
@@ -323,6 +328,7 @@ class ReaderOverlay(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 maxLines = 1
             })
+            card.addView(toEndButton())
             card.addView(textButton(service.getString(R.string.screen_reader_whole_screen)) {
                 callbacks.onWholeScreen()
             })
@@ -330,6 +336,21 @@ class ReaderOverlay(
                 contentDescription = service.getString(R.string.screen_reader_cancel)
             })
             return card
+        }
+
+        private fun toEndButton(): TextView {
+            lateinit var button: TextView
+            fun show() {
+                button.isSelected = toEnd
+                button.setTextColor(if (toEnd) 0xFF102027.toInt() else 0xFF90CAF9.toInt())
+                button.background = if (!toEnd) null else GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(0xFF90CAF9.toInt())
+                }
+            }
+            button = textButton(service.getString(R.string.screen_reader_to_end)) { toEnd = !toEnd; show() }
+            show()
+            return button
         }
 
         private fun textButton(label: String, onClick: () -> Unit) = TextView(service).apply {
@@ -401,5 +422,6 @@ class ReaderOverlay(
         const val TAG = "ReaderOverlay"
         const val KEY_X = "reader_bubble_x"
         const val KEY_Y = "reader_bubble_y"
+        const val KEY_TO_END = "reader_to_end"
     }
 }

@@ -219,7 +219,14 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=""
-            android:launchMode="singleInstance" />
+            android:launchMode="singleInstance">
+            <!-- Text-selection menu: read from the selection to the end of the text. -->
+            <intent-filter android:label="@string/process_text_to_end_label">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
 
         <service android:name=".a11y.ReadScreenTileService"
             android:exported="true"

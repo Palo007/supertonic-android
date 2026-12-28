@@ -4,6 +4,12 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
+## Unreleased
+
+- **Read to the end of a text, also below the screen.** Switch on "To end" in the Read screen bar and
+  tap a text, or select a few words and choose "Supertonic: read to end". Where an app only shows
+  part of the text, the reader scrolls it. It stops at a row of buttons, a message field or the end of the page.
+
 ## v4.1.0-fork.1 — 2026-12-25
 
 - **Voice models page** in Settings: see which models are on the phone and how large they are,

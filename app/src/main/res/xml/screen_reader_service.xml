@@ -6,6 +6,7 @@
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
+    android:canPerformGestures="true"
     android:isAccessibilityTool="true"
     android:notificationTimeout="200"
     android:settingsActivity="com.brahmadeo.supertonic.tts.MainActivity" />

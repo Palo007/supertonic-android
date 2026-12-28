@@ -179,8 +179,9 @@
     <string name="v1_deleted_msg">Model v1 deleted successfully</string>
     <!-- Screen reader (own Select to Speak) -->
     <string name="screen_reader_service_label">Supertonic Screen Reader</string>
-    <string name="screen_reader_service_desc">Reads text on your screen aloud with Supertonic voices and the speed, language and voice set in the Supertonic app. Tap the Read screen tile in Quick Settings, then tap a paragraph to read from there, drag over an area, or choose Whole screen. While reading, a small button lets you pause (tap) or stop (long-press). Text on screen is read only when you ask for it and never leaves your phone.</string>
+    <string name="screen_reader_service_desc">Reads text on your screen aloud with Supertonic voices and the speed, language and voice set in the Supertonic app. Tap the Read screen tile in Quick Settings, then tap a paragraph to read from there, drag over an area, or choose All. With To end switched on, a tap reads the text to its end and scrolls the app to find the rest. While reading, a small button lets you pause (tap) or stop (long-press). Text on screen is read only when you ask for it and never leaves your phone.</string>
     <string name="screen_reader_hint">Tap or drag to read</string>
+    <string name="screen_reader_to_end">To end</string>
     <string name="screen_reader_whole_screen">All</string>
     <string name="screen_reader_cancel">Cancel</string>
     <string name="screen_reader_nothing">No text found here</string>
@@ -253,6 +254,7 @@
     <!-- Text-selection (⋮) menu labels: prefixed so the three entries stand out among other apps. -->
     <string name="process_text_sheet_label">Supertonic: summary options</string>
     <string name="process_text_instant_label">Supertonic: summarize &amp; read</string>
+    <string name="process_text_to_end_label">Supertonic: read to end</string>
     <string name="process_text_read_label">Supertonic: read aloud</string>
     <!-- Model manager -->
     <string name="setg_models">Voice models</string>

@@ -119,6 +119,12 @@ object ScreenTextLayout {
      * A tap on empty space starts at the nearest block below it (or to its right on that line).
      */
     fun fromPoint(blocks: List<TextBlock>, x: Int, y: Int): List<TextBlock> {
+        val start = startIndex(blocks, x, y)
+        return if (start < 0) emptyList() else blocks.subList(start, blocks.size).toList()
+    }
+
+    /** Index of the block where [fromPoint] starts, -1 when there is none. */
+    fun startIndex(blocks: List<TextBlock>, x: Int, y: Int): Int {
         var best = -1
         var bestArea = Long.MAX_VALUE
         for (i in blocks.indices) {
@@ -151,7 +157,7 @@ object ScreenTextLayout {
                 }
             }
         }
-        return if (best < 0) emptyList() else blocks.subList(best, blocks.size).toList()
+        return best
     }
 
     /**

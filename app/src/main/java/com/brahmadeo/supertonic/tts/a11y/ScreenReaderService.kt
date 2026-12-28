@@ -29,6 +29,9 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     private val busy = AtomicBoolean(false)
     private var speaker: ScreenSpeaker? = null
     private var overlay: ReaderOverlay? = null
+    private val longReader = LongTextReader(this)
+    /** [longReader] is collecting a text. Main thread only. */
+    private var readingLong = false
 
     /** One of our reads is running (playing or paused). */
     val isReading: Boolean get() = speaker?.isActive == true
@@ -49,9 +52,12 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         publishShortcut(this)
         // The tile turned us on just now: go straight to the selection.
         val requested = startRequestedAt
+        val selected = requestedSelection
         startRequestedAt = 0L
+        requestedSelection = null
         if (requested != 0L && SystemClock.elapsedRealtime() - requested < START_REQUEST_TTL_MS) {
-            handler.postDelayed({ startSelection() }, SHADE_DELAY_MS)
+            if (selected != null) readToEnd(selected)
+            else handler.postDelayed({ startSelection() }, SHADE_DELAY_MS)
         }
     }
 
@@ -60,6 +66,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         val ov = overlay ?: return
         when {
             ov.isSelecting -> ov.hideSelection()
+            readingLong -> longReader.cancel()
             isReading -> speaker?.stop()
             else -> {
                 dismissShade()
@@ -104,6 +111,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
     private fun teardown() {
         handler.removeCallbacksAndMessages(null)
+        longReader.cancel()
         executor.shutdownNow()
         if (instance === this) instance = null
         overlay?.removeAll()
@@ -123,7 +131,28 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     override fun onStop() { speaker?.stop() }
 
     override fun onTap(x: Int, y: Int) {
-        readAfterHide { ScreenTextLayout.fromPoint(it, x, y) }
+        val toScreenEnd = { blocks: List<TextBlock> -> ScreenTextLayout.fromPoint(blocks, x, y) }
+        if (overlay?.toEnd == true) {
+            readLong(HIDE_DELAY_MS, LongTextReader.Start.Tap(x, y)) { collectWithRetry(toScreenEnd) }
+        } else {
+            readAfterHide(toScreenEnd)
+        }
+    }
+
+    /** "Read to end" in the menu of selected text: from the start of the selection to the end of its text. */
+    fun readToEnd(selected: String) {
+        // The menu's activity has to close first, so that the app with the text is on top again.
+        readLong(MENU_DELAY_MS, LongTextReader.Start.Selection(selected)) { selected }
+    }
+
+    private fun readLong(delayMs: Long, start: LongTextReader.Start, fallback: () -> String) {
+        if (busy.get()) return
+        longReader.reset()
+        readingLong = true
+        readAfterHide(delayMs) {
+            val text = if (longReader.isCancelled) null else longReader.read(start)
+            if (longReader.isCancelled) null else text ?: fallback()
+        }
     }
 
     override fun onArea(box: Box) {
@@ -166,23 +195,31 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         false
     }
 
-    /** Hides the selection layer, waits for it to disappear, then reads the chosen blocks. */
-    private fun readAfterHide(select: (List<TextBlock>) -> List<TextBlock>) {
+    private fun readAfterHide(select: (List<TextBlock>) -> List<TextBlock>) =
+        readAfterHide(HIDE_DELAY_MS) { collectWithRetry(select) }
+
+    /** Hides the selection layer, waits for it to disappear, then reads the collected text; null reads nothing. */
+    private fun readAfterHide(delayMs: Long, collect: () -> String?) {
         if (!busy.compareAndSet(false, true)) return
         overlay?.hideSelection()
         handler.postDelayed({
             try {
                 executor.execute {
-                    val text = collectWithRetry(select)
+                    val text = try { collect() } catch (e: Exception) {
+                        Log.w(TAG, "collect failed", e)
+                        ""
+                    }
                     handler.post {
                         busy.set(false)
-                        if (speaker != null) speakText(text)
+                        readingLong = false
+                        if (speaker != null && text != null) speakText(text)
                     }
                 }
             } catch (e: Exception) {
                 busy.set(false)
+                readingLong = false
             }
-        }, HIDE_DELAY_MS)
+        }, delayMs)
     }
 
     /**
@@ -237,6 +274,7 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
     companion object {
         private const val TAG = "ScreenReaderService"
         private const val HIDE_DELAY_MS = 150L
+        private const val MENU_DELAY_MS = 600L
         /** Lets the notification shade finish collapsing before the selection layer appears. */
         private const val SHADE_DELAY_MS = 350L
         private const val SHADE_POLL_MS = 100L
@@ -258,6 +296,9 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
         /** Set by the tile when it turns the service on; the service then starts a selection. */
         @Volatile var startRequestedAt = 0L
+
+        /** Set together with [startRequestedAt]: read from this selected text instead. */
+        @Volatile var requestedSelection: String? = null
 
         /**
          * "Read screen" in the app icon's long-press menu, also usable by launchers and KeyMapper.
