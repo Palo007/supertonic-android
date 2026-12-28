@@ -152,6 +152,8 @@ class LongTextReader(private val service: AccessibilityService) {
                 pressable = button || (!web && !selectable && node.isClickable && box.height <= pressableHeight),
                 editable = node.isEditable,
                 scroller = scroller,
+                web = web,
+                described = node.text.isNullOrBlank() && text.isNotEmpty(),
                 selected = node.textSelectionStart >= 0 && node.textSelectionStart != node.textSelectionEnd,
                 children = if (scroller && !web) LongText.topToBottom(children) else children,
                 ref = node,

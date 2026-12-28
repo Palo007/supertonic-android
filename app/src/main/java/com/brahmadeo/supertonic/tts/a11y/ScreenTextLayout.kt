@@ -26,6 +26,9 @@ object ScreenTextLayout {
     private val FOOTNOTE_WHOLE = Regex("^\\[\\s*(\\d{1,3}|[a-z]|note \\d{1,3})\\s*]$")
     private val FOOTNOTE_INNER = Regex("^(\\d{1,3}|[a-z])$")
 
+    /** The source link after a paragraph in Meta AI: "Citation reuters.com +1". */
+    private val CITATION = Regex("\\s*\\bCitation \\S+\\.\\S+( \\+\\d+)?")
+
     /**
      * Length of a web footnote mark starting at [i] ("[7]" as one block, or "[", "7", "]"
      * as three), 0 when there is none. Footnote marks are skipped when reading.
@@ -172,7 +175,7 @@ object ScreenTextLayout {
             val run = footnoteRun(blocks, i)
             if (run > 0) { i += run; continue }
             val b = blocks[i++]
-            val t = collapse(b.text)
+            val t = collapse(b.text.replace(CITATION, ""))
             if (t.isEmpty()) continue
             val p = prev
             if (p != null) {

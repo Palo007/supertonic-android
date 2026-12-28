@@ -121,4 +121,37 @@ class LongTextTest {
         assertTrue(LongText.isFilledByOneText(pieces(t("long", box = Box(0, -500, 100, 900))), box))
         assertFalse(LongText.isFilledByOneText(pieces(t("short", box = Box(0, 0, 100, 300))), box))
     }
+
+    @Test fun aTapStartsAtTheTextNotAtTheDateAboveIt() {
+        fun list(web: Boolean) = pieces(
+            UiNode("Today", Box(0, 0, 100, 20), web = web), UiNode("The news", Box(0, 30, 100, 900), web = web))
+        assertEquals("The news", list(false).let { it[LongText.startAt(it, 5, 400)].text })
+        // On a web page these are two pieces of one paragraph.
+        assertEquals("Today", list(true).let { it[LongText.startAt(it, 5, 400)].text })
+    }
+
+    @Test fun citationsAreNotRead() =
+        assertEquals("One truce. Two talks. A Citation Jet.", LongText.join(pieces(
+            t("One truce. Citation reuters.com +1\n\nTwo talks. Citation isp.netscape.co... +1\n\nA Citation Jet."))))
+
+    private fun icon(s: String) = UiNode(s, box, described = true)
+    private fun chat(vararg c: UiNode) = LongText.flatten(group(*c, scroller = true))
+    private val bar = group(icon("Ran 3 commands,Read 2 files,Thought 1 time"), icon("Show activity details"), pressable = true)
+
+    @Test fun endsAtAWideBarOfIcons() {
+        val (block, ended) = LongText.cut(chat(t("I will do this:"), t("Test it"), t("12:11"), bar, t("Next message")))
+        assertEquals(listOf("I will do this:", "Test it"), texts(block))
+        assertTrue(ended)
+    }
+
+    @Test fun aBarPartlyOffTheScreenIsNotRead() {
+        val clipped = group(icon("Ran 3 commands,Read 2 files,Thought 1 time"), pressable = true)
+        assertEquals(listOf("Hello"), texts(chat(t("Hello"), clipped)))
+    }
+
+    @Test fun otherPressableRowsDoNotEndTheText() {
+        val link = group(icon("Picture"), icon("Open"), t("A long title of a story that is linked from here"), pressable = true)
+        val small = UiNode("", Box(0, 0, 30, 20), pressable = true, children = listOf(icon("Copy"), icon("Expand")))
+        for (row in listOf(link, small)) assertFalse(LongText.cut(chat(t("Done."), row, t("More"))).second)
+    }
 }

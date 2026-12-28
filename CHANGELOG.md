@@ -9,6 +9,8 @@ The fork is based on upstream version 3.3.8.
 - **Read to the end of a text, also below the screen.** Switch on "To end" in the Read screen bar and
   tap a text, or select a few words and choose "Supertonic: read to end". Where an app only shows
   part of the text, the reader scrolls it. It stops at a row of buttons, a message field or the end of the page.
+- **Supertonic's entries are now also in the text menu of the Meta AI app.**
+- **Source labels such as "Citation reuters.com +1" are no longer read aloud.**
 
 ## v4.1.0-fork.1 — 2026-12-25
 
