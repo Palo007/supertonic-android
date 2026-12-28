@@ -4,6 +4,13 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
+## v4.3.1-fork.1 — 2026-12-28
+
+- **Media controls while reading**: the app now gives Android a title for the player, so notification
+  shades that need one show its media card. A tap on the card opens the player. The title is the app's
+  name, not the text, which may be private.
+- After a reading ends, the app no longer holds on to the headset buttons.
+
 ## v4.3.0-fork.1 — 2026-12-28
 
 - **New Read screen bar**: first choose On screen or To end, then switch Summary on or off.
