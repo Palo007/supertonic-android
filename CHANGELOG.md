@@ -4,6 +4,10 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
+## v4.3.2-fork.1 — 2026-12-29
+
+- **History is one tap away**: it has its own button in the top bar of the home screen and is no longer in the ☰ menu.
+
 ## v4.3.1-fork.1 — 2026-12-28
 
 - **Media controls while reading**: the app now gives Android a title for the player, so notification
