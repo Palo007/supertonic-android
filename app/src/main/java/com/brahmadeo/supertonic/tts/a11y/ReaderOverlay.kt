@@ -46,6 +46,9 @@ class ReaderOverlay(
         fun onWholeScreen()
     }
 
+    /** How much a tap reads: one section, to the end of the screen, or to the end of the text, also below the screen. */
+    enum class Amount { SECTION, SCREEN, END }
+
     private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
     private val prefs = service.getSharedPreferences("SupertonicPrefs", Context.MODE_PRIVATE)
@@ -144,10 +147,12 @@ class ReaderOverlay(
 
     val isSelecting: Boolean get() = selectionView != null
 
-    /** A tap reads to the end of the text, also below the screen. Stays as the user left it. */
-    var toEnd: Boolean
-        get() = prefs.getBoolean(KEY_TO_END, false)
-        private set(value) = prefs.edit().putBoolean(KEY_TO_END, value).apply()
+    /** Stays as the user left it. */
+    var amount: Amount
+        get() = prefs.getString(KEY_AMOUNT, null).let { name -> Amount.entries.find { it.name == name } }
+            // Before there were sections, this was a yes/no setting.
+            ?: if (prefs.getBoolean(KEY_TO_END, false)) Amount.END else Amount.SCREEN
+        private set(value) = prefs.edit().putString(KEY_AMOUNT, value.name).apply()
 
     /** Read a summary instead of the text itself. */
     var summary: Boolean
@@ -331,16 +336,22 @@ class ReaderOverlay(
                 setPadding(dp(6), dp(6), dp(6), dp(5))
                 background = pill(24, 0xFF1F2329.toInt()).apply { setStroke(dp(1), 0xFF3A414B.toInt()) }
             }
-            val onScreen = button(R.drawable.ic_reader_on_screen, R.string.screen_reader_on_screen) { toEnd = false; refresh() }
-            val end = button(R.drawable.ic_reader_to_end, R.string.screen_reader_to_end) { toEnd = true; refresh() }
-            val amount = row().apply {
+            // Three choices fit beside "All" only without icons.
+            fun choice(value: Amount, label: Int) = value to button(null, label) { amount = value; refresh() }
+            val choices = listOf(
+                choice(Amount.SECTION, R.string.screen_reader_section),
+                choice(Amount.SCREEN, R.string.screen_reader_on_screen),
+                choice(Amount.END, R.string.screen_reader_to_end),
+            )
+            val amounts = row().apply {
                 setPadding(dp(3), dp(3), dp(3), dp(3))
                 background = pill(21, 0xFF14171B.toInt())
-                addView(onScreen, LinearLayout.LayoutParams(0, dp(36), 1.2f))
-                addView(end, LinearLayout.LayoutParams(0, dp(36), 1f))
+                for ((value, view) in choices) {
+                    addView(view, LinearLayout.LayoutParams(0, dp(36), if (value == Amount.SCREEN) 1.3f else 1f))
+                }
             }
             card.addView(row().apply {
-                addView(amount, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(amounts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 addView(button(R.drawable.ic_reader_all, R.string.screen_reader_whole_screen) { callbacks.onWholeScreen() }
                     .apply { setPadding(dp(12), 0, dp(8), 0) }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(42)))
                 addView(icon(R.drawable.ic_reader_close).apply {
@@ -375,7 +386,8 @@ class ReaderOverlay(
             card.addView(summaryRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(40)).apply { topMargin = dp(3) })
 
             refresh = {
-                for ((view, on) in listOf(onScreen to !toEnd, end to toEnd)) {
+                for ((value, view) in choices) {
+                    val on = value == amount
                     view.isSelected = on
                     view.background = if (on) pill(18, 0xFF48515C.toInt()) else null
                 }
@@ -384,11 +396,10 @@ class ReaderOverlay(
                 name.setTextColor(color)
                 toggle.invalidate()
                 hint.setText(
-                    when {
-                        toEnd && summary -> R.string.screen_reader_hint_end_summary
-                        toEnd -> R.string.screen_reader_hint_end
-                        summary -> R.string.screen_reader_hint_screen_summary
-                        else -> R.string.screen_reader_hint_screen
+                    when (amount) {
+                        Amount.SECTION -> if (summary) R.string.screen_reader_hint_section_summary else R.string.screen_reader_hint_section
+                        Amount.SCREEN -> if (summary) R.string.screen_reader_hint_screen_summary else R.string.screen_reader_hint_screen
+                        Amount.END -> if (summary) R.string.screen_reader_hint_end_summary else R.string.screen_reader_hint_end
                     }
                 )
             }
@@ -415,9 +426,9 @@ class ReaderOverlay(
             ellipsize = TextUtils.TruncateAt.END
         }
 
-        private fun button(icon: Int, label: Int, onClick: () -> Unit) = row().apply {
+        private fun button(icon: Int?, label: Int, onClick: () -> Unit) = row().apply {
             gravity = Gravity.CENTER
-            addView(icon(icon), LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(6) })
+            if (icon != null) addView(icon(icon), LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(6) })
             addView(label(13f).apply { setText(label) })
             setOnClickListener { onClick() }
         }
@@ -503,6 +514,7 @@ class ReaderOverlay(
         const val ACCENT = 0xFFA8D1FF.toInt()
         const val KEY_X = "reader_bubble_x"
         const val KEY_Y = "reader_bubble_y"
+        const val KEY_AMOUNT = "reader_amount"
         const val KEY_TO_END = "reader_to_end"
         const val KEY_SUMMARY = "reader_summary"
     }

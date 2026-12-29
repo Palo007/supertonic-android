@@ -150,10 +150,12 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
 
     override fun onTap(x: Int, y: Int) {
         val toScreenEnd = { blocks: List<TextBlock> -> ScreenTextLayout.fromPoint(blocks, x, y) }
-        if (overlay?.toEnd == true) {
-            readLong(HIDE_DELAY_MS, LongTextReader.Start.Tap(x, y), overlay?.summary == true) { collectWithRetry(toScreenEnd) }
-        } else {
+        val amount = overlay?.amount
+        if (amount == null || amount == ReaderOverlay.Amount.SCREEN) {
             readAfterHide(toScreenEnd)
+        } else {
+            val section = amount == ReaderOverlay.Amount.SECTION
+            readLong(HIDE_DELAY_MS, LongTextReader.Start.Tap(x, y), overlay?.summary == true, section) { collectWithRetry(toScreenEnd) }
         }
     }
 
@@ -163,12 +165,12 @@ class ScreenReaderService : AccessibilityService(), ReaderOverlay.Callbacks {
         readLong(MENU_DELAY_MS, LongTextReader.Start.Selection(selected), summarize) { selected }
     }
 
-    private fun readLong(delayMs: Long, start: LongTextReader.Start, summarize: Boolean, fallback: () -> String) {
+    private fun readLong(delayMs: Long, start: LongTextReader.Start, summarize: Boolean, section: Boolean = false, fallback: () -> String) {
         if (busy.get()) return
         longReader.reset()
         readingLong = true
         readAfterHide(delayMs, summarize) {
-            val text = if (longReader.isCancelled) null else longReader.read(start)
+            val text = if (longReader.isCancelled) null else longReader.read(start, section)
             if (longReader.isCancelled) null else text ?: fallback()
         }
     }

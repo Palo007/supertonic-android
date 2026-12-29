@@ -37,8 +37,11 @@ class LongTextReader(private val service: AccessibilityService) {
     /** Ends [read] early; its result is not wanted any more. */
     fun cancel() { cancelled = true }
 
-    /** Blocking; not for the main thread. Null when the start or enough text was not found. */
-    fun read(start: Start): String? {
+    /**
+     * Blocking; not for the main thread. Null when the start or enough text was not found.
+     * With [section] it reads only to the end of the section.
+     */
+    fun read(start: Start, section: Boolean = false): String? {
         for (attempt in 0 until ATTEMPTS) {
             // A browser builds its tree only after the first request.
             if (attempt > 0) SystemClock.sleep(RETRY_MS)
@@ -50,8 +53,10 @@ class LongTextReader(private val service: AccessibilityService) {
                     is Start.Tap -> LongText.startAt(pieces, start.x, start.y).takeIf { it >= 0 }?.let { it to 0 }
                     is Start.Selection -> LongText.findSelection(pieces, start.text)
                 }
-                if (found != null && pieces.sumOf { it.text.length } >= MIN_TREE_CHARS) {
-                    return readFrom(pieces, found.first, found.second, window).ifBlank { null }
+                // A section can be short; a text right under the finger is not hidden by its app.
+                val hit = section && start is Start.Tap && found != null && pieces[found.first].box.contains(start.x, start.y)
+                if (found != null && (hit || pieces.sumOf { it.text.length } >= MIN_TREE_CHARS)) {
+                    return readFrom(pieces, found.first, found.second, window, section).ifBlank { null }
                 }
                 // The tapped window is the top one; those below it are covered.
                 if (start is Start.Tap) break
@@ -60,12 +65,14 @@ class LongTextReader(private val service: AccessibilityService) {
         return null
     }
 
-    private fun readFrom(all: List<Piece>, start: Int, offset: Int, window: Box): String {
+    private fun readFrom(all: List<Piece>, start: Int, offset: Int, window: Box, section: Boolean): String {
         val container = LongText.containerOf(all[start], window.height)
         val node = container?.ref as? AccessibilityNodeInfo
         var read = listOf(all[start]) +
             all.drop(start + 1).filter { if (container != null) container in it.scrollers else it.visible }
-        var (block, ended) = LongText.cut(read)
+        val pageWidth = container?.box?.width ?: window.width
+        fun cut(pieces: List<Piece>) = if (section) LongText.section(pieces, pageWidth) else LongText.cut(pieces)
+        var (block, ended) = cut(read)
         var steps = 0
         var unchanged = 0
         var maxUnchanged = MAX_UNCHANGED
@@ -89,7 +96,7 @@ class LongTextReader(private val service: AccessibilityService) {
             val merged = LongText.merge(read, shown)
             if (merged.size == read.size) unchanged++ else unchanged = 0
             read = merged
-            val result = LongText.cut(read)
+            val result = cut(read)
             block = result.first
             ended = result.second
         }
@@ -154,6 +161,7 @@ class LongTextReader(private val service: AccessibilityService) {
                 scroller = scroller,
                 web = web,
                 described = node.text.isNullOrBlank() && text.isNotEmpty(),
+                heading = Build.VERSION.SDK_INT >= 28 && node.isHeading,
                 selected = node.textSelectionStart >= 0 && node.textSelectionStart != node.textSelectionEnd,
                 children = if (scroller && !web) LongText.topToBottom(children) else children,
                 ref = node,

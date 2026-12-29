@@ -4,6 +4,12 @@ Changes in this fork compared to the original
 [DevGitPit/supertonic-android](https://github.com/DevGitPit/supertonic-android).
 The fork is based on upstream version 3.3.8.
 
+## Unreleased
+
+- **Read one section**: the Read screen bar has a new choice, Section. A tap reads from there to the end of
+  that section and stops at the next heading or at the buttons below the text, such as the choices in a
+  story game. A tap on a button reads only its label.
+
 ## v4.3.2-fork.1 — 2026-12-29
 
 - **History is one tap away**: it has its own button in the top bar of the home screen and is no longer in the ☰ menu.
