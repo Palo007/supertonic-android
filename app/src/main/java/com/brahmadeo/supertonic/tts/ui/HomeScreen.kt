@@ -92,6 +92,9 @@ fun MainScreen(
                     )
                 },
                 actions = {
+                    IconButton(onClick = onHistoryClick) {
+                        Icon(Icons.Default.History, contentDescription = stringResource(AppR.string.action_history))
+                    }
                     Box {
                         IconButton(onClick = { showLibrary = true }) {
                             Icon(Icons.Default.Menu, contentDescription = stringResource(AppR.string.home_library))
@@ -109,11 +112,6 @@ fun MainScreen(
                                 text = { Text(stringResource(AppR.string.action_queue)) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
                                 onClick = { showLibrary = false; onQueueClick() }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(AppR.string.action_history)) },
-                                leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
-                                onClick = { showLibrary = false; onHistoryClick() }
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(AppR.string.action_open_ebook)) },
