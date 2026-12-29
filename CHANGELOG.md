@@ -9,6 +9,7 @@ The fork is based on upstream version 3.3.8.
 - **Read one section**: the Read screen bar has a new choice, Section. A tap reads from there to the end of
   that section and stops at the next heading or at the buttons below the text, such as the choices in a
   story game. A tap on a button reads only its label.
+- "On screen" in that bar is now called **Selection**. It works as before.
 
 ## v4.3.2-fork.1 — 2026-12-29
 

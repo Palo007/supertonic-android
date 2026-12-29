@@ -187,7 +187,7 @@
     <string name="screen_reader_hint_screen_summary">Tap where it should start</string>
     <string name="screen_reader_hint_end_summary">Tap a text for its summary</string>
     <string name="screen_reader_section">Section</string>
-    <string name="screen_reader_on_screen">On screen</string>
+    <string name="screen_reader_on_screen">Selection</string>
     <string name="screen_reader_to_end">To end</string>
     <string name="screen_reader_summary">Summary</string>
     <string name="screen_reader_whole_screen">All</string>
