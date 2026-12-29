@@ -154,4 +154,29 @@ class LongTextTest {
         val small = UiNode("", Box(0, 0, 30, 20), pressable = true, children = listOf(icon("Copy"), icon("Expand")))
         for (row in listOf(link, small)) assertFalse(LongText.cut(chat(t("Done."), row, t("More"))).second)
     }
+
+    /** A button as Compose shows it: the text and an empty button of the same size, here with its top cut off. */
+    private fun choice(s: String, box: Box = this.box) = UiNode("", box, children = listOf(
+        UiNode(s, Box(5, 5, 60, 20)), UiNode("", box.copy(top = box.top + 10), pressable = true)))
+    private fun heading(s: String) = UiNode(s, box, heading = true)
+    private fun section(from: Int, vararg c: UiNode) = LongText.section(pieces(*c).drop(from), box.width).let { texts(it.first) to it.second }
+
+    @Test fun aSectionEndsAtTheChoicesBelowIt() {
+        val long = "Go down to the spring by the old mill and fill all the jugs"
+        assertEquals(listOf("The well", "It rained.") to true, section(0, t("The well"), t("It rained."), choice("Climb down"), choice(long)))
+        assertEquals(listOf("He says") to true, section(0, t("He says"), choice("Climb down"), choice(long)))
+    }
+
+    @Test fun aSectionEndsAtTheNextHeading() =
+        assertEquals(listOf("Chapter", "One", "Text", "More") to true,
+            section(0, heading("Chapter"), heading("One"), t("Text"), t("More"), heading("Two"), t("Other")))
+
+    @Test fun aSmallButtonDoesNotEndASection() =
+        assertEquals(listOf("Run this.", "ls") to false, section(0, t("Run this."), choice("Copy", Box(0, 0, 30, 100)), t("ls")))
+
+    @Test fun aWideButtonUnderATitleDoesNotEndASection() =
+        assertEquals(listOf("A title", "The article.") to false, section(0, t("A title"), choice("Listen"), t("The article.")))
+
+    @Test fun aTappedChoiceIsASectionOfItsOwn() =
+        assertEquals(listOf("Climb down") to true, section(1, t("It rained."), choice("Climb down"), choice("Tie a knot")))
 }

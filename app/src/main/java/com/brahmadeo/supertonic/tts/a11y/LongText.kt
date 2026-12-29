@@ -15,6 +15,7 @@ class UiNode(
     val web: Boolean = false,
     /** [text] is the description of an icon or image, not a text on the screen. */
     val described: Boolean = false,
+    val heading: Boolean = false,
     val children: List<UiNode> = emptyList(),
     val ref: Any? = null,
 )
@@ -30,15 +31,20 @@ data class Piece(
     val scrollers: List<UiNode> = emptyList(),
     val selected: Boolean = false,
     val web: Boolean = false,
+    val heading: Boolean = false,
+    /** The outermost button or pressable row around it, null when there is none. */
+    val action: Action? = null,
 ) {
+    data class Action(val id: Int, val box: Box)
+
     enum class Kind { TEXT, CONTROL, BAR, INPUT }
 
     val isText get() = kind == Kind.TEXT
 }
 
 /**
- * Rules for "To end": which text belongs to the block, off-screen parts included, and where it ends.
- * A block ends at a row of controls, at a wide bar of icons, at an input field, or where its container cannot scroll further.
+ * Rules for "To end" and "Section": which text belongs to the block, off-screen parts included, and where it ends.
+ * For "To end" a block ends at a row of controls, at a wide bar of icons, at an input field, or where its container cannot scroll further.
  */
 object LongText {
     private const val CONTROL_MAX_CHARS = 40
@@ -68,18 +74,29 @@ object LongText {
         return labels(node).let { all -> if (all.all { it.described }) all.size else 0 }
     }
 
+    /** Compose shows a button with a text as a plain view with the text and an empty button of the same size in it. */
+    private fun isComposeButton(node: UiNode) = node.children.size >= 2 && node.children.any {
+        val b = it.box
+        it.pressable && it.children.isEmpty() && it.text.isBlank() && b.left == node.box.left && b.right == node.box.right &&
+            // One edge can be cut off by the edge of the screen.
+            (b.top == node.box.top || b.bottom == node.box.bottom) && b.height * 2 >= node.box.height
+    }
+
     private fun compact(s: String) = s.filterNot { it.isWhitespace() }
 
     fun flatten(root: UiNode, firstPara: Int = 0): List<Piece> {
         var nextPara = firstPara
-        fun visit(node: UiNode, para: Int, outer: List<UiNode>): List<Piece> {
+        fun visit(node: UiNode, para: Int, outer: List<UiNode>, outerHeading: Boolean, outerAction: Piece.Action?): List<Piece> {
+            val heading = outerHeading || node.heading
+            val action = outerAction ?: if (node.pressable || isComposeButton(node)) Piece.Action(++nextPara, node.box) else null
             val scrollers = if (node.scroller) outer + node else outer
             // Same paragraph rule as ScreenTextCollector: a node with several children is a paragraph.
             val childPara = if (node.children.size >= 2) ++nextPara else para
-            val inner = node.children.flatMap { visit(it, childPara, scrollers) }
+            val inner = node.children.flatMap { visit(it, childPara, scrollers, heading, action) }
             val own = node.text.trim()
             val innerText = compact(inner.joinToString("") { it.text })
-            fun piece(kind: Piece.Kind, text: String = "") = Piece(kind, text, node.box, para, node.visible, scrollers, node.selected, node.web)
+            fun piece(kind: Piece.Kind, text: String = "") =
+                Piece(kind, text, node.box, para, node.visible, scrollers, node.selected, node.web, heading, action)
             if (node.editable && maxOf(own.length, innerText.length) <= INPUT_MAX_CHARS) return listOf(piece(Piece.Kind.INPUT))
             val icons = iconsInBar(node, scrollers.lastOrNull())
             // With one icon it can be a bar that is partly off the screen.
@@ -97,7 +114,7 @@ object LongText {
                 else -> listOf(piece(Piece.Kind.TEXT, own)) + inner
             }
         }
-        return visit(root, nextPara, emptyList())
+        return visit(root, nextPara, emptyList(), false, null)
     }
 
     /** Index of the piece where a tap starts the reading, -1 when there is none. */
@@ -206,6 +223,41 @@ object LongText {
             }
         }
         return pieces to false
+    }
+
+    /**
+     * The section that starts with the first of [pieces], and whether its end was found. It ends at the next heading,
+     * at a button nearly as wide as the page (the choices under a story) and wherever [cut] ends a text.
+     * Labels of buttons are left out. A tapped button or row is a section of its own.
+     */
+    fun section(pieces: List<Piece>, pageWidth: Int): Pair<List<Piece>, Boolean> {
+        val own = pieces.first().action
+        if (own != null) return pieces.takeWhile { it.action?.id == own.id } to true
+        val (block, ended) = cut(pieces)
+        val read = ArrayList<Piece>()
+        var chars = 0
+        var hasBody = false
+        /** Wide buttons since the last text. */
+        val wide = HashSet<Int>()
+        for (p in block) {
+            val action = p.action
+            if (action != null) {
+                if (action.box.width * 5 >= pageWidth * 3) {
+                    wide.add(action.id)
+                    // One wide button ("Listen to this article") can stand between a title and its text.
+                    val done = chars >= MIN_CHARS_BEFORE_END || SENTENCE_END.containsMatchIn(read.last().text.trim())
+                    if (done || wide.size > 1) return read to true
+                }
+                continue
+            }
+            if (!p.isText) continue
+            if (p.heading && hasBody) return read to true
+            if (!p.heading) hasBody = true
+            wide.clear()
+            chars += p.text.length
+            read.add(p)
+        }
+        return read to ended
     }
 
     /** Text to speak; the first piece is read from [offset]. */
