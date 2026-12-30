@@ -10,6 +10,8 @@ The fork is based on upstream version 3.3.8.
   that section and stops at the next heading or at the buttons below the text, such as the choices in a
   story game. A tap on a button reads only its label.
 - "On screen" in that bar is now called **Selection**. It works as before.
+- **New app icon**: a page whose text turns into sound. It follows the phone's icon shape and supports
+  themed icons. The playback notification has a matching simple icon.
 
 ## v4.3.2-fork.1 — 2026-12-29
 
